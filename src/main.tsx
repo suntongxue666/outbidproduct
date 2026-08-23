@@ -225,6 +225,7 @@ function App() {
   const [bidDollars, setBidDollars] = useState("25");
   const [avatarOverride, setAvatarOverride] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
   const [notice, setNotice] = useState("Creem checkout is the primary payment path. Rankings update only after a signed webhook confirms payment.");
 
   const selectedGroup = groups.find((group) => group.number === activeGroup) ?? groups[0];
@@ -279,8 +280,9 @@ function App() {
       setPreview(null);
       return;
     }
+    setSelectedClaimId(null);
     setPreview(fakePreview(parsed.platform, parsed.username, parsed.profileUrl));
-    setNotice(existing ? "识别到你的既有条目，可以支付差额继续上升。" : "账号资料已生成预览。真实环境会由 Worker 抓取公开资料并做 SSRF 防护。");
+    setNotice(existing ? "识别到你的既有条目，可以支付差额继续上升。" : "账号资料已生成预览。正式环境会由服务器安全抓取公开资料，并防止内网探测等风险。");
   }
 
   async function handlePay() {
@@ -383,7 +385,10 @@ function App() {
         <div className="claim-box">
           <div className="claim-input">
             <Link2 size={22} />
-            <input value={profileInput} onChange={(event) => setProfileInput(event.target.value)} placeholder="Your social URL or @handle" />
+            <input value={profileInput} onChange={(event) => {
+              setProfileInput(event.target.value);
+              setSelectedClaimId(null);
+            }} placeholder="Your social URL or @handle" />
           </div>
           <button className="preview-action" onClick={handlePreview} aria-label="Preview profile"><Search size={20} /></button>
           <button className={`outbid-action ${profileInput.trim() ? "is-ready" : ""}`} onClick={handlePay}>
@@ -419,9 +424,7 @@ function App() {
         <section className="leaderboard" id="leaderboard">
           <div className="leaderboard-head">
             <div>
-              <p>Randomized exposure pool</p>
               <h2>GROUP {groupLabel(selectedGroup.number)}</h2>
-              <span>{selectedGroup.status} · {selectedGroup.profiles.length}/{selectedGroup.maxMembers} accounts</span>
             </div>
             <div className="group-controls">
               <button className="icon-button" onClick={() => moveGroup(-1)} aria-label="Previous group"><ArrowLeft size={18} /></button>
@@ -438,7 +441,8 @@ function App() {
 
           <div className="rank-list">
             {rankedProfiles.map((profile, index) => (
-              <ProfileRow key={profile.id} profile={profile} rank={index + 1} onBoost={() => {
+              <ProfileRow key={profile.id} profile={profile} rank={index + 1} isSelected={selectedClaimId === profile.id} onBoost={() => {
+                setSelectedClaimId(profile.id);
                 setProfileInput("");
                 setPreview(null);
                 setBidDollars(String(Math.ceil(nextBidToBeat(rankedProfiles, index) / 100)));
@@ -452,8 +456,13 @@ function App() {
       <section className="champions" id="groups" aria-label="Group champions">
         {champions.map(({ group, champion }) => (
           <button className="champion" key={group.number} onClick={() => setActiveGroup(group.number)}>
-            <span>GROUP {groupLabel(group.number)}</span>
-            <strong>{champion.displayName}</strong>
+            <div className="champion-main">
+              <div className="champion-avatar">{firstLetter(champion.displayName || champion.username)}</div>
+              <div>
+                <span>GROUP {groupLabel(group.number)}</span>
+                <strong>{champion.displayName}</strong>
+              </div>
+            </div>
             <em>{formatMoney(champion.totalBidCents)}</em>
           </button>
         ))}
@@ -848,7 +857,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
   return pages[pathname] ?? null;
 }
 
-function ProfileRow({ profile, rank, onBoost }: { profile: Profile; rank: number; onBoost: () => void }) {
+function ProfileRow({ profile, rank, isSelected, onBoost }: { profile: Profile; rank: number; isSelected: boolean; onBoost: () => void }) {
   return (
     <article className={`profile-row ${rank <= 3 ? `top-rank rank-${rank}` : ""}`}>
       <a className="profile-click-target" href={profile.profileUrl} target="_blank" rel="noreferrer" aria-label={`Open ${profile.displayName}`}>
@@ -870,7 +879,7 @@ function ProfileRow({ profile, rank, onBoost }: { profile: Profile; rank: number
       </a>
       <div className="bid-stack">
         <strong>{formatMoney(profile.totalBidCents)}</strong>
-        <button className="claim-tile" onClick={onBoost} aria-label={`Claim ${profile.displayName}`}>
+        <button className={`claim-tile ${isSelected ? "is-selected" : ""}`} onClick={onBoost} aria-label={`Claim ${profile.displayName}`}>
           <Triangle size={22} />
           <span>Claim</span>
         </button>
@@ -887,7 +896,7 @@ function Avatar({ profile }: { profile: Pick<Profile, "displayName" | "avatarUrl
   if (profile.avatarUrl) return <img className="avatar" src={profile.avatarUrl} alt="" />;
   return (
     <div className="avatar fallback" style={{ background: profile.fallbackBg }}>
-      {emojiWord(profile.fallbackEmoji)}
+      {firstLetter(profile.displayName)}
     </div>
   );
 }
@@ -1127,6 +1136,10 @@ function platformLabel(platform: Platform) {
 
 function groupLabel(group: number) {
   return String.fromCharCode(64 + Math.max(1, Math.min(26, group)));
+}
+
+function firstLetter(value: string) {
+  return (value.trim()[0] ?? "A").toUpperCase();
 }
 
 function firstUuid(values: string[]) {
