@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
   ArrowRight,
-  BarChart3,
   CheckCircle2,
   CircleDollarSign,
   ExternalLink,
@@ -280,6 +279,16 @@ function App() {
     setActiveGroup(next.number);
   }
 
+  if (window.location.pathname === "/payment/success" || window.location.pathname === "/payment/cancel") {
+    return (
+      <main>
+        <SiteHeader />
+        <PaymentReturnPage kind={window.location.pathname.endsWith("/cancel") ? "cancel" : "success"} />
+        <SiteFooter />
+      </main>
+    );
+  }
+
   const staticPage = getStaticPage(window.location.pathname);
   if (staticPage) {
     return (
@@ -304,13 +313,20 @@ function App() {
         </div>
 
         <h1>
-          Claim #1 in GROUP {groupLabel(selectedGroup.number)} for{" "}
-          <button className="amount-step" onClick={() => setBidDollars(String(Math.max(1, Number(bidDollars || 0) - 1)))} aria-label="Decrease bid">-</button>
-          <label className="amount-label" aria-label="Bid amount">
-            <span>$</span>
-            <input inputMode="decimal" value={bidDollars} onChange={(event) => setBidDollars(normalizeMoneyInput(event.target.value))} />
-          </label>
-          <button className="amount-step" onClick={() => setBidDollars(String(Number(bidDollars || 0) + 1))} aria-label="Increase bid">+</button>
+          Claim #1 in GROUP {groupLabel(selectedGroup.number)} for
+          <span className="amount-control">
+            <button className="amount-step" onClick={() => setBidDollars(String(Math.max(1, Number(bidDollars || 0) - 1)))} aria-label="Decrease bid">-</button>
+            <label className="amount-label" aria-label="Bid amount">
+              <span>$</span>
+              <input
+                inputMode="decimal"
+                value={bidDollars}
+                style={{ width: `${Math.max(bidDollars.length || 1, 1)}ch` }}
+                onChange={(event) => setBidDollars(normalizeMoneyInput(event.target.value))}
+              />
+            </label>
+            <button className="amount-step" onClick={() => setBidDollars(String(Number(bidDollars || 0) + 1))} aria-label="Increase bid">+</button>
+          </span>
         </h1>
 
         <p className="hero-text">
@@ -323,7 +339,7 @@ function App() {
             <input value={profileInput} onChange={(event) => setProfileInput(event.target.value)} placeholder="Your social URL or @handle" />
           </div>
           <button className="preview-action" onClick={handlePreview} aria-label="Preview profile"><Search size={20} /></button>
-          <button className="outbid-action" onClick={handlePay}>
+          <button className={`outbid-action ${profileInput.trim() ? "is-ready" : ""}`} onClick={handlePay}>
             <CircleDollarSign size={20} />
             Outbid
           </button>
@@ -470,7 +486,7 @@ function SiteHeader() {
   return (
     <header className="topbar">
       <a className="brand" href="/">
-        <span className="brand-mark"><BarChart3 size={20} /></span>
+        <BrandMark />
         <span>OutbidSocial</span>
       </a>
       <nav>
@@ -489,7 +505,7 @@ function SiteFooter() {
     <footer className="site-footer">
       <div className="footer-brand">
         <a className="brand" href="/">
-          <span className="brand-mark"><BarChart3 size={18} /></span>
+          <BrandMark />
           <span>OutbidSocial</span>
         </a>
         <p>Paid social discovery, grouped leaderboards, verified one-time bids.</p>
@@ -513,6 +529,85 @@ function SiteFooter() {
       </div>
       <div className="footer-bottom">© 2026 OutbidSocial. All rights reserved.</div>
     </footer>
+  );
+}
+
+function BrandMark() {
+  return (
+    <span className="brand-mark">
+      <img src="/favicon.svg" alt="" />
+    </span>
+  );
+}
+
+function PaymentReturnPage({ kind }: { kind: "success" | "cancel" }) {
+  const params = new URLSearchParams(window.location.search);
+  const requestId = params.get("request_id") ?? firstUuid(params.getAll("order_id")) ?? params.get("order_id");
+  const checkoutId = params.get("checkout_id");
+  const [status, setStatus] = useState<"loading" | "paid" | "pending" | "failed" | "missing">("loading");
+
+  useEffect(() => {
+    if (kind === "cancel") {
+      setStatus("failed");
+      return;
+    }
+    if (!requestId) {
+      setStatus("missing");
+      return;
+    }
+    let cancelled = false;
+    async function checkOrder() {
+      try {
+        const response = await fetch(`/api/orders/${requestId}/status`);
+        if (!response.ok) throw new Error("Order status unavailable");
+        const payload = (await response.json()) as { status?: string };
+        if (!cancelled) setStatus(payload.status === "paid" ? "paid" : payload.status === "failed" ? "failed" : "pending");
+      } catch {
+        if (!cancelled) setStatus("pending");
+      }
+    }
+    checkOrder();
+    const timer = window.setInterval(checkOrder, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [kind, requestId]);
+
+  const title =
+    kind === "cancel"
+      ? "Payment canceled"
+      : status === "paid"
+        ? "Payment confirmed"
+        : status === "failed"
+          ? "Payment needs review"
+          : "Payment is being verified";
+  const body =
+    kind === "cancel"
+      ? "Your checkout was canceled. No ranking change will be made."
+      : status === "paid"
+        ? "Creem confirmed the payment webhook. Your listing or top-up is now eligible for ranking."
+        : status === "missing"
+          ? "The checkout returned without a recognizable order id. Please contact support with your Creem checkout id."
+          : "Creem returned you to OutbidSocial. Rankings update after the signed webhook arrives, which can take a few seconds.";
+
+  return (
+    <section className="payment-page">
+      <p>Checkout</p>
+      <h1>{title}</h1>
+      <div className="payment-panel">
+        <ShieldCheck size={24} />
+        <div>
+          <strong>{body}</strong>
+          <span>{requestId ? `Request ID: ${requestId}` : "Request ID unavailable"}</span>
+          {checkoutId && <span>Checkout ID: {checkoutId}</span>}
+        </div>
+      </div>
+      <div className="payment-actions">
+        <a className="outbid-action is-ready" href="/">Back to leaderboard</a>
+        <a className="icon-button" href="/#mine" aria-label="My listings"><UserRound size={18} /></a>
+      </div>
+    </section>
   );
 }
 
@@ -876,6 +971,10 @@ function platformLabel(platform: Platform) {
 
 function groupLabel(group: number) {
   return String.fromCharCode(64 + Math.max(1, Math.min(26, group)));
+}
+
+function firstUuid(values: string[]) {
+  return values.find((value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) ?? null;
 }
 
 function emojiWord(word: string) {

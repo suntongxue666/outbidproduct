@@ -181,6 +181,7 @@ app.post("/api/orders", async (c) => {
         amountCents,
         currency: body.currency ?? "USD",
         description: `OutbidSocial ${orderType === "initial" ? "initial bid" : "top-up"} for @${parsed.username}`,
+        appUrl: new URL(c.req.url).origin,
         listingId: existing?.id ?? `draft_${orderId}`,
         groupId,
         paymentType: orderType === "initial" ? "initial_bid" : "top_up"
@@ -286,6 +287,20 @@ app.get("/api/me/listings", async (c) => {
 app.get("/api/me/orders", async (c) => {
   const rows = await c.env.DB.prepare("SELECT * FROM orders WHERE owner_id = ? ORDER BY created_at DESC").bind(c.get("ownerId")).all();
   return c.json({ orders: rows.results });
+});
+
+app.get("/api/orders/:id/status", async (c) => {
+  const orderId = c.req.param("id");
+  if (!isUuid(orderId)) return c.json({ error: "Invalid order id" }, 400);
+  const order = await c.env.DB.prepare(
+    `SELECT id, status, amount_cents, currency, provider_checkout_id, provider_payment_id, paid_at, updated_at
+     FROM orders
+     WHERE id = ? AND owner_id = ?`
+  )
+    .bind(orderId, c.get("ownerId"))
+    .first();
+  if (!order) return c.json({ error: "Order not found" }, 404);
+  return c.json(order);
 });
 
 async function applyPaidOrder(
@@ -411,6 +426,7 @@ async function createCreemCheckout(
     amountCents: number;
     currency: string;
     description: string;
+    appUrl: string;
     listingId: string;
     groupId: string | null;
     paymentType: "initial_bid" | "top_up";
@@ -426,8 +442,8 @@ async function createCreemCheckout(
     amountCents: input.amountCents,
     currency: input.currency,
     description: input.description,
-    successUrl: `${env.APP_URL}/payment/success?order_id=${input.orderId}`,
-    cancelUrl: `${env.APP_URL}/payment/cancel?order_id=${input.orderId}`,
+    successUrl: `${input.appUrl}/payment/success?request_id=${input.orderId}`,
+    cancelUrl: `${input.appUrl}/payment/cancel?request_id=${input.orderId}`,
     metadata: {
       listing_id: input.listingId,
       group_id: input.groupId,
@@ -604,6 +620,10 @@ function normalizeUsername(username: string) {
 function numberEnv(value: string | undefined, fallback: number) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function isUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
 async function sha256(value: string) {

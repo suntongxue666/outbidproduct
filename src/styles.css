@@ -93,6 +93,12 @@ main {
   box-shadow: none;
 }
 
+.brand-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .brand-mark svg {
   stroke-width: 2.4;
 }
@@ -190,6 +196,15 @@ h1 span {
   color: #e36f55;
 }
 
+.amount-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  margin-left: 0.42rem;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 .amount-label {
   display: inline-flex;
   align-items: center;
@@ -201,7 +216,8 @@ h1 span {
 }
 
 .amount-label input {
-  width: 7.4ch;
+  width: auto;
+  min-width: 1ch;
   min-height: 1.2em;
   border: 0;
   border-radius: 0;
@@ -225,16 +241,18 @@ h2 {
 .amount-step {
   display: inline-grid;
   place-items: center;
-  width: 1.45rem;
-  height: 1.45rem;
-  margin: 0 0.45rem;
-  transform: translateY(-0.18rem);
+  width: calc(1.45rem + 6px);
+  height: calc(1.45rem + 6px);
+  margin: 0;
+  transform: translateY(-0.08rem);
   border: 0;
   border-radius: 50%;
   color: #e36f55;
   background: #f9e8e3;
-  font-size: 1.1rem;
+  font-size: 1.16rem;
   font-weight: 760;
+  line-height: 1;
+  text-align: center;
   cursor: pointer;
 }
 
@@ -261,10 +279,15 @@ h2 {
 
 .outbid-action {
   color: white;
-  background: #efb3a5;
+  background: #e8755b;
   box-shadow: none;
   font-size: 1.08rem;
   font-weight: 780;
+}
+
+.outbid-action.is-ready {
+  background: #f05f3e;
+  box-shadow: 0 10px 24px rgba(240, 95, 62, 0.24);
 }
 
 .outbid-action:hover,
@@ -833,6 +856,59 @@ select:focus {
   margin: 0.65rem 0 0;
   color: #5f5b55;
   line-height: 1.6;
+}
+
+.payment-page {
+  width: calc(100% - clamp(2rem, 16vw, 16rem));
+  max-width: 52rem;
+  min-height: 48vh;
+  margin: 0 auto 2rem;
+  padding: clamp(2rem, 5vw, 4rem) 0 0;
+}
+
+.payment-page > p {
+  margin: 0 0 0.7rem;
+  color: #80623d;
+  font-size: 0.78rem;
+  font-weight: 760;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.payment-page h1 {
+  max-width: 46rem;
+  font-size: clamp(2.2rem, 5vw, 4rem);
+}
+
+.payment-panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+  margin-top: 1.4rem;
+  border: 1px solid rgba(17, 17, 17, 0.09);
+  border-radius: 8px;
+  padding: 1rem;
+  color: #262320;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 18px 60px rgba(70, 61, 43, 0.06);
+}
+
+.payment-panel div {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.payment-panel span {
+  color: #6d675f;
+  overflow-wrap: anywhere;
+}
+
+.payment-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-top: 1rem;
 }
 
 @media (max-width: 980px) {
