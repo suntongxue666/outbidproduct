@@ -1,6 +1,12 @@
 name = "outbidsocial"
 main = "worker/index.ts"
 compatibility_date = "2026-08-23"
+workers_dev = true
+
+routes = [
+  { pattern = "outbidsocial.com", custom_domain = true },
+  { pattern = "www.outbidsocial.com", custom_domain = true }
+]
 
 [assets]
 directory = "./dist"
@@ -24,5 +30,5 @@ MIN_INCREMENT_CENTS = "100"
 MAX_GROUP_SIZE = "100"
 OPEN_NEXT_GROUP_AT = "70"
 MIN_VISIBLE_GROUP_SIZE = "10"
-CREEM_API_BASE = "https://test-api.creem.io"
-CREEM_PRODUCT_ID = "prod_VIAZqvcMTdVUBm4hUvX13"
+CREEM_API_BASE = "https://api.creem.io"
+CREEM_PRODUCT_ID = "prod_6LZxSPAnRnqW16zzDMQ1To"

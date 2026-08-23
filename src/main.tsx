@@ -118,7 +118,7 @@ const seedProfiles: Profile[] = [
     isVerified: true,
     totalBidCents: 100,
     bidReachedAt: "2026-08-23T02:10:00.000Z",
-    clicks: 5361
+    clicks: 84
   },
   {
     id: "p2",
@@ -137,7 +137,7 @@ const seedProfiles: Profile[] = [
     isVerified: true,
     totalBidCents: 100,
     bidReachedAt: "2026-08-23T03:15:00.000Z",
-    clicks: 12959
+    clicks: 121
   },
   {
     id: "p3",
@@ -156,7 +156,7 @@ const seedProfiles: Profile[] = [
     isVerified: true,
     totalBidCents: 100,
     bidReachedAt: "2026-08-23T05:28:00.000Z",
-    clicks: 845
+    clicks: 36
   },
   {
     id: "p4",
