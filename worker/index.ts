@@ -96,17 +96,50 @@ app.get("/api/groups/:number", async (c) => {
   if (!group) return c.json({ error: "Group not found" }, 404);
 
   const profiles = await c.env.DB.prepare(
-    `SELECT id, owner_id, platform, username, display_name, bio, profile_url, avatar_url, fallback_avatar_bg, fallback_avatar_emoji,
-      followers_count, following_count, posts_count, is_verified, total_bid_cents, bid_reached_at
-     FROM social_profiles
-     WHERE group_id = ? AND status = 'active'
-     ORDER BY total_bid_cents DESC, bid_reached_at ASC, id ASC
+    `SELECT p.id, p.owner_id, p.platform, p.username, p.display_name, p.bio, p.profile_url, p.avatar_url, p.fallback_avatar_bg, p.fallback_avatar_emoji,
+      p.followers_count, p.following_count, p.posts_count, p.is_verified, p.total_bid_cents, p.bid_reached_at,
+      COALESCE(clicks.clicks, 0) AS clicks
+     FROM social_profiles p
+     LEFT JOIN (
+       SELECT profile_id, COUNT(*) AS clicks
+       FROM analytics_events
+       WHERE event_type = 'click'
+       GROUP BY profile_id
+     ) clicks ON clicks.profile_id = p.id
+     WHERE p.group_id = ? AND p.status = 'active'
+     ORDER BY p.total_bid_cents DESC, p.bid_reached_at ASC, p.id ASC
      LIMIT 100`
   )
     .bind(group.id)
     .all();
 
   return c.json({ group, profiles: profiles.results });
+});
+
+app.post("/api/profiles/:id/click", async (c) => {
+  const profileId = c.req.param("id");
+  if (!isUuid(profileId)) return c.json({ error: "Invalid profile id" }, 400);
+
+  const profile = await c.env.DB.prepare("SELECT id, group_id FROM social_profiles WHERE id = ? AND status = 'active'")
+    .bind(profileId)
+    .first<{ id: string; group_id: string }>();
+  if (!profile) return c.json({ error: "Profile not found" }, 404);
+
+  const visitorHash = await sha256(
+    [
+      c.req.header("CF-Connecting-IP") ?? "",
+      c.req.header("User-Agent") ?? "",
+      new Date().toISOString().slice(0, 10)
+    ].join("|")
+  );
+  await c.env.DB.prepare("INSERT INTO analytics_events (id, profile_id, group_id, event_type, visitor_hash) VALUES (?, ?, ?, 'click', ?)")
+    .bind(crypto.randomUUID(), profile.id, profile.group_id, visitorHash)
+    .run();
+
+  const clicks = await c.env.DB.prepare("SELECT COUNT(*) AS clicks FROM analytics_events WHERE profile_id = ? AND event_type = 'click'")
+    .bind(profile.id)
+    .first<{ clicks: number }>();
+  return c.json({ clicks: clicks?.clicks ?? 0 });
 });
 
 app.post("/api/orders", async (c) => {

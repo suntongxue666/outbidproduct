@@ -89,6 +89,7 @@ type ApiProfileRow = {
   is_verified?: number | boolean | null;
   total_bid_cents: number;
   bid_reached_at: string;
+  clicks?: number | null;
 };
 
 const currentOwnerId = getOrSetOwnerId();
@@ -157,63 +158,6 @@ const seedProfiles: Profile[] = [
     totalBidCents: 100,
     bidReachedAt: "2026-08-23T05:28:00.000Z",
     clicks: 36
-  },
-  {
-    id: "p4",
-    ownerId: "seed",
-    groupNumber: 2,
-    platform: "instagram",
-    username: "minimaldesk",
-    displayName: "Minimal Desk",
-    bio: "Clean workspaces, calmer feeds, better gear decisions.",
-    profileUrl: "https://www.instagram.com/minimaldesk/",
-    fallbackBg: "#CCFBF1",
-    fallbackEmoji: "koala",
-    followers: 73400,
-    following: 170,
-    posts: 704,
-    isVerified: false,
-    totalBidCents: 30500,
-    bidReachedAt: "2026-08-22T18:28:00.000Z",
-    clicks: 212
-  },
-  {
-    id: "p5",
-    ownerId: "seed",
-    groupNumber: 2,
-    platform: "x",
-    username: "shipnotes",
-    displayName: "Ship Notes",
-    bio: "Tiny notes from tiny launches. Mostly useful, occasionally honest.",
-    profileUrl: "https://x.com/shipnotes",
-    fallbackBg: "#FFEDD5",
-    fallbackEmoji: "rabbit",
-    followers: 23800,
-    following: 420,
-    posts: 5120,
-    isVerified: false,
-    totalBidCents: 22000,
-    bidReachedAt: "2026-08-22T21:07:00.000Z",
-    clicks: 91
-  },
-  {
-    id: "p6",
-    ownerId: "seed",
-    groupNumber: 2,
-    platform: "tiktok",
-    username: "founderclips",
-    displayName: "Founder Clips",
-    bio: "Sharp founder moments, launch lessons, and quick distribution ideas.",
-    profileUrl: "https://www.tiktok.com/@founderclips",
-    fallbackBg: "#E0F2FE",
-    fallbackEmoji: "tiger",
-    followers: 119000,
-    following: 240,
-    posts: 388,
-    isVerified: false,
-    totalBidCents: 18500,
-    bidReachedAt: "2026-08-22T22:10:00.000Z",
-    clicks: 156
   }
 ];
 
@@ -450,7 +394,7 @@ function App() {
 
           <div className="rank-list">
             {rankedProfiles.map((profile, index) => (
-              <ProfileRow key={profile.id} profile={profile} rank={index + 1} isSelected={selectedClaimId === profile.id} onBoost={() => {
+              <ProfileRow key={profile.id} profile={profile} rank={index + 1} isSelected={selectedClaimId === profile.id} onVisit={() => recordProfileClick(profile)} onBoost={() => {
                 setSelectedClaimId(profile.id);
                 setClaimTargetRank(Math.max(1, index));
                 setProfileInput("");
@@ -546,6 +490,26 @@ function App() {
       <SiteFooter />
     </main>
   );
+
+  function recordProfileClick(profile: Profile) {
+    setGroups((current) => {
+      const updated = current.map((group) => ({
+        ...group,
+        profiles: group.profiles.map((item) => (item.id === profile.id ? { ...item, clicks: item.clicks + 1 } : item))
+      }));
+      persistGroups(updated);
+      return updated;
+    });
+
+    if (profile.ownerId === "seed" || profile.id.startsWith("local-")) return;
+    const body = JSON.stringify({ source: "leaderboard" });
+    const url = `/api/profiles/${profile.id}/click`;
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
+      return;
+    }
+    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
+  }
 }
 
 function SiteHeader() {
@@ -867,10 +831,10 @@ function getStaticPage(pathname: string): StaticPageContent | null {
   return pages[pathname] ?? null;
 }
 
-function ProfileRow({ profile, rank, isSelected, onBoost }: { profile: Profile; rank: number; isSelected: boolean; onBoost: () => void }) {
+function ProfileRow({ profile, rank, isSelected, onVisit, onBoost }: { profile: Profile; rank: number; isSelected: boolean; onVisit: () => void; onBoost: () => void }) {
   return (
     <article className={`profile-row ${rank <= 3 ? `top-rank rank-${rank}` : ""}`}>
-      <a className="profile-click-target" href={profile.profileUrl} target="_blank" rel="noreferrer" aria-label={`Open ${profile.displayName}`}>
+      <a className="profile-click-target" href={profile.profileUrl} target="_blank" rel="noreferrer" onClick={onVisit} aria-label={`Open ${profile.displayName}`}>
         <div className="rank">#{rank}</div>
         <Avatar profile={profile} />
         <div className="profile-main">
@@ -896,7 +860,7 @@ function ProfileRow({ profile, rank, isSelected, onBoost }: { profile: Profile; 
         <div className="qr-tile" aria-label={`QR code for ${profile.displayName}`}>
           <QRCodeSVG value={profile.profileUrl} size={58} bgColor="transparent" fgColor="#202024" marginSize={1} />
         </div>
-        <a href={profile.profileUrl} target="_blank" rel="noreferrer" aria-label={`Open ${profile.displayName}`}><ExternalLink size={16} /></a>
+        <a href={profile.profileUrl} target="_blank" rel="noreferrer" onClick={onVisit} aria-label={`Open ${profile.displayName}`}><ExternalLink size={16} /></a>
       </div>
     </article>
   );
@@ -973,18 +937,17 @@ function chooseGroupForNewProfile(groups: BidGroup[]) {
 }
 
 function loadGroups(): BidGroup[] {
-  const stored = localStorage.getItem("outbid-social-groups-v3");
+  const stored = localStorage.getItem("outbid-social-groups-v4");
   if (stored) return JSON.parse(stored) as BidGroup[];
   const groups: BidGroup[] = [
-    { number: 1, status: "open", visibleMinMembers, maxMembers: maxGroupSize, profiles: seedProfiles.filter((profile) => profile.groupNumber === 1) },
-    { number: 2, status: "warming", visibleMinMembers, maxMembers: maxGroupSize, profiles: seedProfiles.filter((profile) => profile.groupNumber === 2) }
+    { number: 1, status: "open", visibleMinMembers, maxMembers: maxGroupSize, profiles: seedProfiles.filter((profile) => profile.groupNumber === 1) }
   ];
   persistGroups(groups);
   return groups;
 }
 
 function persistGroups(groups: BidGroup[]) {
-  localStorage.setItem("outbid-social-groups-v3", JSON.stringify(groups));
+  localStorage.setItem("outbid-social-groups-v4", JSON.stringify(groups));
 }
 
 async function fetchRemoteGroups(baseGroups: BidGroup[]) {
@@ -1058,7 +1021,7 @@ function mapApiProfile(profile: ApiProfileRow, groupNumber: number): Profile {
     isVerified: Boolean(profile.is_verified),
     totalBidCents: profile.total_bid_cents,
     bidReachedAt: profile.bid_reached_at,
-    clicks: 0
+    clicks: profile.clicks ?? 0
   };
 }
 
