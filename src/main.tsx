@@ -81,17 +81,17 @@ const seedProfiles: Profile[] = [
     ownerId: "seed",
     groupNumber: 1,
     platform: "x",
-    username: "moonshotthread",
-    displayName: "Moonshot Thread",
-    bio: "Daily short-form growth breakdowns for founders who want sharper distribution instincts.",
-    profileUrl: "https://x.com/moonshotthread",
+    username: "elonmusk",
+    displayName: "Elon Musk",
+    bio: "Founder, builder, and public voice across technology, space, AI, and electric vehicles.",
+    profileUrl: "https://x.com/elonmusk",
     fallbackBg: "#EDE9FE",
     fallbackEmoji: "fox",
-    followers: 128400,
-    following: 640,
-    posts: 2400,
+    followers: 220000000,
+    following: 1200,
+    posts: 78000,
     isVerified: true,
-    totalBidCents: 1500000,
+    totalBidCents: 100,
     bidReachedAt: "2026-08-23T02:10:00.000Z",
     clicks: 5361
   },
@@ -100,17 +100,17 @@ const seedProfiles: Profile[] = [
     ownerId: "seed",
     groupNumber: 1,
     platform: "instagram",
-    username: "studioafterglow",
-    displayName: "Studio Afterglow",
-    bio: "A visual diary for launches, interiors, and quietly cinematic brand systems.",
-    profileUrl: "https://www.instagram.com/studioafterglow/",
+    username: "cristiano",
+    displayName: "Cristiano Ronaldo",
+    bio: "Footballer, creator, and global sports personality.",
+    profileUrl: "https://www.instagram.com/cristiano/",
     fallbackBg: "#FEF3C7",
     fallbackEmoji: "lion",
-    followers: 89200,
-    following: 280,
-    posts: 518,
-    isVerified: false,
-    totalBidCents: 1428000,
+    followers: 650000000,
+    following: 600,
+    posts: 3900,
+    isVerified: true,
+    totalBidCents: 100,
     bidReachedAt: "2026-08-23T03:15:00.000Z",
     clicks: 12959
   },
@@ -119,17 +119,17 @@ const seedProfiles: Profile[] = [
     ownerId: "seed",
     groupNumber: 1,
     platform: "tiktok",
-    username: "opsinpublic",
-    displayName: "Ops In Public",
-    bio: "Building operating systems for creators and showing the messy parts.",
-    profileUrl: "https://www.tiktok.com/@opsinpublic",
+    username: "shou.time",
+    displayName: "Shou Zi Chew",
+    bio: "TikTok CEO sharing moments from product, culture, and the global creator community.",
+    profileUrl: "https://www.tiktok.com/@shou.time",
     fallbackBg: "#DCFCE7",
     fallbackEmoji: "panda",
-    followers: 412000,
-    following: 90,
-    posts: 318,
+    followers: 1200000,
+    following: 120,
+    posts: 90,
     isVerified: true,
-    totalBidCents: 920000,
+    totalBidCents: 100,
     bidReachedAt: "2026-08-23T05:28:00.000Z",
     clicks: 845
   },
@@ -799,7 +799,7 @@ function chooseGroupForNewProfile(groups: BidGroup[]) {
 }
 
 function loadGroups(): BidGroup[] {
-  const stored = localStorage.getItem("outbid-social-groups-v2");
+  const stored = localStorage.getItem("outbid-social-groups-v3");
   if (stored) return JSON.parse(stored) as BidGroup[];
   const groups: BidGroup[] = [
     { number: 1, status: "open", visibleMinMembers, maxMembers: maxGroupSize, profiles: seedProfiles.filter((profile) => profile.groupNumber === 1) },
@@ -810,7 +810,7 @@ function loadGroups(): BidGroup[] {
 }
 
 function persistGroups(groups: BidGroup[]) {
-  localStorage.setItem("outbid-social-groups-v2", JSON.stringify(groups));
+  localStorage.setItem("outbid-social-groups-v3", JSON.stringify(groups));
 }
 
 function rankProfiles(profiles: Profile[]) {
