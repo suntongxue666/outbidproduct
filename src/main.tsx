@@ -1,0 +1,673 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  CircleDollarSign,
+  ExternalLink,
+  Gem,
+  Instagram,
+  Layers3,
+  Link2,
+  Moon,
+  Search,
+  ShieldCheck,
+  Triangle,
+  Trophy,
+  UserRound,
+  X
+} from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import "./styles.css";
+
+type Platform = "instagram" | "tiktok" | "x";
+type GroupStatus = "warming" | "open" | "full";
+
+type Profile = {
+  id: string;
+  ownerId: string;
+  groupNumber: number;
+  platform: Platform;
+  username: string;
+  displayName: string;
+  bio: string;
+  profileUrl: string;
+  avatarUrl?: string;
+  fallbackBg: string;
+  fallbackEmoji: string;
+  followers: number;
+  following: number;
+  posts: number;
+  isVerified: boolean;
+  totalBidCents: number;
+  bidReachedAt: string;
+  clicks: number;
+};
+
+type BidGroup = {
+  number: number;
+  status: GroupStatus;
+  visibleMinMembers: number;
+  maxMembers: number;
+  profiles: Profile[];
+};
+
+type Preview = {
+  platform: Platform;
+  username: string;
+  profileUrl: string;
+  displayName: string;
+  bio: string;
+  avatarUrl?: string;
+  followers: number;
+  following: number;
+  posts: number;
+  isVerified: boolean;
+};
+
+const currentOwnerId = getOrSetOwnerId();
+const minimumBidCents = 100;
+const minIncrementCents = 100;
+const openNextGroupAt = 70;
+const maxGroupSize = 100;
+const visibleMinMembers = 10;
+const fallbackBgs = ["#FCE7F3", "#E0F2FE", "#DCFCE7", "#FEF3C7", "#EDE9FE", "#FFEDD5", "#CCFBF1", "#F1F5F9"];
+const fallbackEmojis = ["cat", "dog", "panda", "bear", "fox", "rabbit", "koala", "tiger", "lion", "frog", "monkey", "pig"];
+
+const seedProfiles: Profile[] = [
+  {
+    id: "p1",
+    ownerId: "seed",
+    groupNumber: 1,
+    platform: "x",
+    username: "moonshotthread",
+    displayName: "Moonshot Thread",
+    bio: "Daily short-form growth breakdowns for founders who want sharper distribution instincts.",
+    profileUrl: "https://x.com/moonshotthread",
+    fallbackBg: "#EDE9FE",
+    fallbackEmoji: "fox",
+    followers: 128400,
+    following: 640,
+    posts: 2400,
+    isVerified: true,
+    totalBidCents: 1500000,
+    bidReachedAt: "2026-08-23T02:10:00.000Z",
+    clicks: 5361
+  },
+  {
+    id: "p2",
+    ownerId: "seed",
+    groupNumber: 1,
+    platform: "instagram",
+    username: "studioafterglow",
+    displayName: "Studio Afterglow",
+    bio: "A visual diary for launches, interiors, and quietly cinematic brand systems.",
+    profileUrl: "https://www.instagram.com/studioafterglow/",
+    fallbackBg: "#FEF3C7",
+    fallbackEmoji: "lion",
+    followers: 89200,
+    following: 280,
+    posts: 518,
+    isVerified: false,
+    totalBidCents: 1428000,
+    bidReachedAt: "2026-08-23T03:15:00.000Z",
+    clicks: 12959
+  },
+  {
+    id: "p3",
+    ownerId: "seed",
+    groupNumber: 1,
+    platform: "tiktok",
+    username: "opsinpublic",
+    displayName: "Ops In Public",
+    bio: "Building operating systems for creators and showing the messy parts.",
+    profileUrl: "https://www.tiktok.com/@opsinpublic",
+    fallbackBg: "#DCFCE7",
+    fallbackEmoji: "panda",
+    followers: 412000,
+    following: 90,
+    posts: 318,
+    isVerified: true,
+    totalBidCents: 920000,
+    bidReachedAt: "2026-08-23T05:28:00.000Z",
+    clicks: 845
+  },
+  {
+    id: "p4",
+    ownerId: "seed",
+    groupNumber: 2,
+    platform: "instagram",
+    username: "minimaldesk",
+    displayName: "Minimal Desk",
+    bio: "Clean workspaces, calmer feeds, better gear decisions.",
+    profileUrl: "https://www.instagram.com/minimaldesk/",
+    fallbackBg: "#CCFBF1",
+    fallbackEmoji: "koala",
+    followers: 73400,
+    following: 170,
+    posts: 704,
+    isVerified: false,
+    totalBidCents: 30500,
+    bidReachedAt: "2026-08-22T18:28:00.000Z",
+    clicks: 212
+  },
+  {
+    id: "p5",
+    ownerId: "seed",
+    groupNumber: 2,
+    platform: "x",
+    username: "shipnotes",
+    displayName: "Ship Notes",
+    bio: "Tiny notes from tiny launches. Mostly useful, occasionally honest.",
+    profileUrl: "https://x.com/shipnotes",
+    fallbackBg: "#FFEDD5",
+    fallbackEmoji: "rabbit",
+    followers: 23800,
+    following: 420,
+    posts: 5120,
+    isVerified: false,
+    totalBidCents: 22000,
+    bidReachedAt: "2026-08-22T21:07:00.000Z",
+    clicks: 91
+  },
+  {
+    id: "p6",
+    ownerId: "seed",
+    groupNumber: 2,
+    platform: "tiktok",
+    username: "founderclips",
+    displayName: "Founder Clips",
+    bio: "Sharp founder moments, launch lessons, and quick distribution ideas.",
+    profileUrl: "https://www.tiktok.com/@founderclips",
+    fallbackBg: "#E0F2FE",
+    fallbackEmoji: "tiger",
+    followers: 119000,
+    following: 240,
+    posts: 388,
+    isVerified: false,
+    totalBidCents: 18500,
+    bidReachedAt: "2026-08-22T22:10:00.000Z",
+    clicks: 156
+  }
+];
+
+function App() {
+  const [groups, setGroups] = useState<BidGroup[]>(() => loadGroups());
+  const [activeGroup, setActiveGroup] = useState(() => stableInitialGroup(loadGroups()));
+  const [profileInput, setProfileInput] = useState("");
+  const [bidDollars, setBidDollars] = useState("25");
+  const [avatarOverride, setAvatarOverride] = useState("");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [notice, setNotice] = useState("Creem checkout is the primary payment path. Rankings update only after a signed webhook confirms payment.");
+
+  const selectedGroup = groups.find((group) => group.number === activeGroup) ?? groups[0];
+  const rankedProfiles = useMemo(() => rankProfiles(selectedGroup.profiles), [selectedGroup]);
+  const minimumClaimCents = Math.max(minimumBidCents, (rankedProfiles[0]?.totalBidCents ?? 0) + minIncrementCents);
+  const champions = useMemo(
+    () => groups.map((group) => ({ group, champion: rankProfiles(group.profiles)[0] })).filter((item) => item.champion),
+    [groups]
+  );
+  const mine = useMemo(
+    () =>
+      groups
+        .flatMap((group) => rankProfiles(group.profiles).map((profile, index) => ({ profile, rank: index + 1 })))
+        .filter(({ profile }) => profile.ownerId === currentOwnerId),
+    [groups]
+  );
+
+  useEffect(() => {
+    setBidDollars(formatDollarsForInput(minimumClaimCents));
+  }, [minimumClaimCents]);
+
+  function handlePreview() {
+    const parsed = parseProfileInput(profileInput);
+    if (!parsed) {
+      setNotice("请输入 Instagram、TikTok、X/Twitter 的主页链接或 @username。");
+      setPreview(null);
+      return;
+    }
+    const existing = groups.flatMap((group) => group.profiles).find((profile) => profile.platform === parsed.platform && normalizeUsername(profile.username) === parsed.username);
+    if (existing && existing.ownerId !== currentOwnerId) {
+      setNotice("这个账号已经在榜上。MVP 中只有原付款人可以继续加价或修改头像。");
+      setPreview(null);
+      return;
+    }
+    setPreview(fakePreview(parsed.platform, parsed.username, parsed.profileUrl));
+    setNotice(existing ? "识别到你的既有条目，可以支付差额继续上升。" : "账号资料已生成预览。真实环境会由 Worker 抓取公开资料并做 SSRF 防护。");
+  }
+
+  async function handlePay() {
+    if (!preview) {
+      handlePreview();
+      return;
+    }
+    const bidCents = Math.round(Number(bidDollars) * 100);
+    if (!Number.isFinite(bidCents) || bidCents < minimumBidCents) {
+      setNotice("首次出价最低为 $1，金额会以整数美分存储。");
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          input: preview.profileUrl,
+          amountCents: bidCents,
+          currency: "USD",
+          paymentProvider: "creem",
+          avatarUrl: avatarOverride || undefined
+        })
+      });
+      const payload = (await response.json()) as { checkoutUrl?: string; error?: string; minimumRequiredCents?: number };
+      if (!response.ok || !payload.checkoutUrl) {
+        if (payload.minimumRequiredCents) setBidDollars(formatDollarsForInput(payload.minimumRequiredCents));
+        setNotice(payload.error ?? "创建 Creem 支付订单失败，请稍后重试。");
+        return;
+      }
+      window.location.assign(payload.checkoutUrl);
+      return;
+    } catch {
+      setNotice("未连接 Worker API。请先运行 `npm run worker:dev`，再通过 Creem Test Mode 创建支付。");
+      return;
+    }
+  }
+
+  function moveGroup(direction: -1 | 1) {
+    const index = groups.findIndex((group) => group.number === activeGroup);
+    const next = groups[(index + direction + groups.length) % groups.length];
+    setActiveGroup(next.number);
+  }
+
+  return (
+    <main>
+      <header className="topbar">
+        <a className="brand" href="#">
+          <span className="brand-mark"><Gem size={18} /></span>
+          <span>OutbidSocial</span>
+        </a>
+        <nav>
+          <a href="#leaderboard">Leaderboard</a>
+          <a href="#rules">Rules</a>
+          <a href="#about">About</a>
+          <a href="#mine">My</a>
+          <button className="theme-button" aria-label="Theme preview"><Moon size={20} /></button>
+        </nav>
+      </header>
+
+      <section className="hero" id="submit">
+        <div className="live-pill">
+          <span className="online-dot" />
+          <strong>{selectedGroup.profiles.length * 97 + 433} online</strong>
+          <span>· {groups.reduce((sum, group) => sum + group.profiles.length, 0).toLocaleString()} promoted accounts</span>
+          <span>· GROUP {groupLabel(selectedGroup.number)}</span>
+        </div>
+
+        <h1>
+          Claim #1 in GROUP {groupLabel(selectedGroup.number)} for{" "}
+          <button className="amount-step" onClick={() => setBidDollars(String(Math.max(1, Number(bidDollars || 0) - 1)))} aria-label="Decrease bid">-</button>
+          <label className="amount-label" aria-label="Bid amount">
+            <span>$</span>
+            <input inputMode="decimal" value={bidDollars} onChange={(event) => setBidDollars(normalizeMoneyInput(event.target.value))} />
+          </label>
+          <button className="amount-step" onClick={() => setBidDollars(String(Number(bidDollars || 0) + 1))} aria-label="Increase bid">+</button>
+        </h1>
+
+        <p className="hero-text">
+          New spots start at $1. Paying less than the #1 price still puts you on the board at whatever place that bid can take.
+        </p>
+
+        <div className="claim-box">
+          <div className="claim-input">
+            <Link2 size={22} />
+            <input value={profileInput} onChange={(event) => setProfileInput(event.target.value)} placeholder="Your social URL or @handle" />
+          </div>
+          <button className="preview-action" onClick={handlePreview} aria-label="Preview profile"><Search size={20} /></button>
+          <button className="outbid-action" onClick={handlePay}>
+            <CircleDollarSign size={20} />
+            Outbid
+          </button>
+        </div>
+
+        <div className="claim-details">
+          {preview ? (
+            <div className="inline-preview">
+              <Avatar profile={{ ...preview, fallbackBg: "#F1F5F9", fallbackEmoji: "spark" }} />
+              <div>
+                <div className="name-line">
+                  <strong>{preview.displayName}</strong>
+                  {preview.isVerified && <CheckCircle2 size={16} />}
+                </div>
+                <span>@{preview.username} · {platformLabel(preview.platform)}</span>
+              </div>
+            </div>
+          ) : (
+            <span>Already on the list? Enter the same URL or @handle and up your bid.</span>
+          )}
+        </div>
+      </section>
+
+      <section className="notice" role="status">
+        <ShieldCheck size={18} />
+        <span>{notice}</span>
+      </section>
+
+      <div className="workspace">
+        <section className="leaderboard" id="leaderboard">
+          <div className="leaderboard-head">
+            <div>
+              <p>Randomized exposure pool</p>
+              <h2>GROUP {groupLabel(selectedGroup.number)}</h2>
+              <span>{selectedGroup.status} · {selectedGroup.profiles.length}/{selectedGroup.maxMembers} accounts</span>
+            </div>
+            <div className="group-controls">
+              <button className="icon-button" onClick={() => moveGroup(-1)} aria-label="Previous group"><ArrowLeft size={18} /></button>
+              <div className="group-tabs" aria-label="Choose group">
+                {groups.map((group) => (
+                  <button className={group.number === activeGroup ? "active" : ""} key={group.number} onClick={() => setActiveGroup(group.number)}>
+                    {groupLabel(group.number)}
+                  </button>
+                ))}
+              </div>
+              <button className="icon-button" onClick={() => moveGroup(1)} aria-label="Next group"><ArrowRight size={18} /></button>
+            </div>
+          </div>
+
+          <div className="rank-list">
+            {rankedProfiles.map((profile, index) => (
+              <ProfileRow key={profile.id} profile={profile} rank={index + 1} onBoost={() => {
+                setProfileInput(profile.profileUrl);
+                setPreview(fakePreview(profile.platform, profile.username, profile.profileUrl, profile));
+                setBidDollars(String(Math.ceil(nextBidToBeat(rankedProfiles, index) / 100)));
+                document.querySelector("#submit")?.scrollIntoView({ behavior: "smooth" });
+              }} />
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <section className="champions" id="groups" aria-label="Group champions">
+        {champions.map(({ group, champion }) => (
+          <button className="champion" key={group.number} onClick={() => setActiveGroup(group.number)}>
+            <span>GROUP {groupLabel(group.number)}</span>
+            <strong>{champion.displayName}</strong>
+            <em>{formatMoney(champion.totalBidCents)}</em>
+          </button>
+        ))}
+      </section>
+
+      <section className="info-section" id="rules">
+        <div className="section-title">
+          <div>
+            <p>Rules</p>
+            <h2>How ranking works</h2>
+          </div>
+          <Trophy size={24} />
+        </div>
+        <div className="rule-grid">
+          <article>
+            <strong>Automatic groups</strong>
+            <span>Accounts are assigned to A, B, C and onward automatically after payment. Submitters cannot choose or switch groups.</span>
+          </article>
+          <article>
+            <strong>Bid order</strong>
+            <span>Each group ranks by total paid bid, then by who reached that amount first. Minimum new listing is $1; each step is $1.</span>
+          </article>
+          <article>
+            <strong>Payment truth</strong>
+            <span>Rank changes only after a signed PayPal or Creem webhook confirms payment. Redirect pages never update rankings.</span>
+          </article>
+        </div>
+      </section>
+
+      <section className="info-section" id="about">
+        <div className="section-title">
+          <div>
+            <p>About</p>
+            <h2>Built for social discovery</h2>
+          </div>
+          <ShieldCheck size={24} />
+        </div>
+        <p className="about-copy">
+          OutbidSocial is a paid exposure board for Instagram, TikTok, and X accounts. Grouped leaderboards prevent a single global #1 from absorbing all attention, while random group exposure keeps newer paid accounts visible.
+        </p>
+      </section>
+
+      <section className="my-listings" id="mine">
+        <div className="section-title">
+          <div>
+            <p>Owner console</p>
+            <h2>My listings</h2>
+          </div>
+          <UserRound size={24} />
+        </div>
+        {mine.length === 0 ? (
+          <div className="empty-state">
+            <Layers3 size={24} />
+            <span>Your paid accounts will appear here for avatar edits, rank checks, and top-ups.</span>
+          </div>
+        ) : (
+          <div className="mine-grid">
+            {mine.map(({ profile, rank }) => (
+              <article className="mine-card" key={profile.id}>
+                <Avatar profile={profile} />
+                <div>
+                  <strong>{profile.displayName}</strong>
+                  <span>GROUP {groupLabel(profile.groupNumber)} · Rank #{rank}</span>
+                </div>
+                <b>{formatMoney(profile.totalBidCents)}</b>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function ProfileRow({ profile, rank, onBoost }: { profile: Profile; rank: number; onBoost: () => void }) {
+  return (
+    <article className={`profile-row ${rank <= 3 ? "top-rank" : ""}`}>
+      <a className="profile-click-target" href={profile.profileUrl} target="_blank" rel="noreferrer" aria-label={`Open ${profile.displayName}`}>
+        <div className="rank">#{rank}</div>
+        <Avatar profile={profile} />
+        <div className="profile-main">
+          <div className="name-line">
+            <strong>{profile.displayName}</strong>
+            {profile.isVerified && <CheckCircle2 size={16} />}
+            <PlatformIcon platform={profile.platform} />
+          </div>
+          <span>@{profile.username} · {compactNumber(profile.followers)} followers · {profile.clicks.toLocaleString()} clicks</span>
+          <p>{profile.bio}</p>
+        </div>
+      </a>
+      <div className="bid-stack">
+        <strong>{formatMoney(profile.totalBidCents)}</strong>
+        <button className="claim-tile" onClick={onBoost} aria-label={`Claim ${profile.displayName}`}>
+          <Triangle size={22} />
+          <span>Claim</span>
+        </button>
+        <div className="qr-tile" aria-label={`QR code for ${profile.displayName}`}>
+          <QRCodeSVG value={profile.profileUrl} size={58} bgColor="transparent" fgColor="#202024" marginSize={1} />
+        </div>
+        <a href={profile.profileUrl} target="_blank" rel="noreferrer" aria-label={`Open ${profile.displayName}`}><ExternalLink size={16} /></a>
+      </div>
+    </article>
+  );
+}
+
+function Avatar({ profile }: { profile: Pick<Profile, "displayName" | "avatarUrl" | "fallbackBg" | "fallbackEmoji"> }) {
+  if (profile.avatarUrl) return <img className="avatar" src={profile.avatarUrl} alt="" />;
+  return (
+    <div className="avatar fallback" style={{ background: profile.fallbackBg }}>
+      {emojiWord(profile.fallbackEmoji)}
+    </div>
+  );
+}
+
+function PlatformIcon({ platform }: { platform: Platform }) {
+  if (platform === "instagram") return <Instagram size={16} />;
+  if (platform === "x") return <X size={16} />;
+  return <span className="tiktok-dot" aria-label="TikTok" />;
+}
+
+function parseProfileInput(value: string): { platform: Platform; username: string; profileUrl: string } | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("@")) {
+    const username = normalizeUsername(trimmed.slice(1));
+    return username ? { platform: "x", username, profileUrl: `https://x.com/${username}` } : null;
+  }
+
+  try {
+    const url = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
+    const host = url.hostname.replace(/^www\./, "").toLowerCase();
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (host === "instagram.com" && parts[0]) {
+      const username = normalizeUsername(parts[0]);
+      return { platform: "instagram", username, profileUrl: `https://www.instagram.com/${username}/` };
+    }
+    if (host === "tiktok.com" && parts[0]?.startsWith("@")) {
+      const username = normalizeUsername(parts[0].slice(1));
+      return { platform: "tiktok", username, profileUrl: `https://www.tiktok.com/@${username}` };
+    }
+    if ((host === "x.com" || host === "twitter.com") && parts[0]) {
+      const username = normalizeUsername(parts[0]);
+      return { platform: "x", username, profileUrl: `https://x.com/${username}` };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function fakePreview(platform: Platform, username: string, profileUrl: string, existing?: Profile): Preview {
+  const seed = hashCode(username);
+  return {
+    platform,
+    username,
+    profileUrl,
+    displayName: existing?.displayName ?? username.replace(/[._-]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase()),
+    bio: existing?.bio ?? `Public ${platformLabel(platform)} profile competing for a better slot inside its group.`,
+    avatarUrl: existing?.avatarUrl,
+    followers: existing?.followers ?? 1200 + (seed % 900000),
+    following: existing?.following ?? 80 + (seed % 1200),
+    posts: existing?.posts ?? 12 + (seed % 5000),
+    isVerified: existing?.isVerified ?? seed % 5 === 0
+  };
+}
+
+function chooseGroupForNewProfile(groups: BidGroup[]) {
+  const accepting = groups.find((group) => group.profiles.length < openNextGroupAt) ?? groups.find((group) => group.profiles.length < maxGroupSize);
+  if (accepting) return accepting;
+  const nextNumber = Math.min(26, Math.max(...groups.map((group) => group.number)) + 1);
+  const group: BidGroup = { number: nextNumber, status: "warming", visibleMinMembers, maxMembers: maxGroupSize, profiles: [] };
+  groups.push(group);
+  return group;
+}
+
+function loadGroups(): BidGroup[] {
+  const stored = localStorage.getItem("outbid-social-groups-v2");
+  if (stored) return JSON.parse(stored) as BidGroup[];
+  const groups: BidGroup[] = [
+    { number: 1, status: "open", visibleMinMembers, maxMembers: maxGroupSize, profiles: seedProfiles.filter((profile) => profile.groupNumber === 1) },
+    { number: 2, status: "warming", visibleMinMembers, maxMembers: maxGroupSize, profiles: seedProfiles.filter((profile) => profile.groupNumber === 2) }
+  ];
+  persistGroups(groups);
+  return groups;
+}
+
+function persistGroups(groups: BidGroup[]) {
+  localStorage.setItem("outbid-social-groups-v2", JSON.stringify(groups));
+}
+
+function rankProfiles(profiles: Profile[]) {
+  return [...profiles].sort((a, b) => b.totalBidCents - a.totalBidCents || new Date(a.bidReachedAt).getTime() - new Date(b.bidReachedAt).getTime() || a.id.localeCompare(b.id));
+}
+
+function nextBidToBeat(profiles: Profile[], index: number) {
+  const target = profiles[Math.max(0, index - 1)] ?? profiles[index];
+  return target.totalBidCents + minIncrementCents;
+}
+
+function stableInitialGroup(groups: BidGroup[]) {
+  const ownProfile = groups.flatMap((group) => group.profiles).find((profile) => profile.ownerId === currentOwnerId);
+  if (ownProfile) return ownProfile.groupNumber;
+  return groups[0].number;
+}
+
+function getOrSetOwnerId() {
+  const existing = localStorage.getItem("outbid-social-owner");
+  if (existing && /^10\d{6}$/.test(existing)) return existing;
+  const owner = `10${Math.floor(Math.random() * 1_000_000).toString().padStart(6, "0")}`;
+  localStorage.setItem("outbid-social-owner", owner);
+  return owner;
+}
+
+function pickFallback(username: string) {
+  const seed = hashCode(username);
+  return {
+    bg: fallbackBgs[seed % fallbackBgs.length],
+    emoji: fallbackEmojis[seed % fallbackEmojis.length]
+  };
+}
+
+function normalizeUsername(username: string) {
+  return username.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9._-]/g, "");
+}
+
+function hashCode(value: string) {
+  return Math.abs([...value].reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) | 0, 7));
+}
+
+function formatMoney(cents: number) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(cents / 100);
+}
+
+function formatDollarsForInput(cents: number) {
+  return (cents / 100).toFixed(cents % 100 === 0 ? 0 : 2);
+}
+
+function normalizeMoneyInput(value: string) {
+  const cleaned = value.replace(/[^\d.]/g, "");
+  const [dollars, cents = ""] = cleaned.split(".");
+  return cents ? `${dollars}.${cents.slice(0, 2)}` : dollars;
+}
+
+function compactNumber(value: number) {
+  return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
+function platformLabel(platform: Platform) {
+  return platform === "x" ? "X" : platform === "tiktok" ? "TikTok" : "Instagram";
+}
+
+function groupLabel(group: number) {
+  return String.fromCharCode(64 + Math.max(1, Math.min(26, group)));
+}
+
+function emojiWord(word: string) {
+  const map: Record<string, string> = {
+    cat: "C",
+    dog: "D",
+    panda: "P",
+    bear: "B",
+    fox: "F",
+    rabbit: "R",
+    koala: "K",
+    tiger: "T",
+    lion: "L",
+    frog: "G",
+    monkey: "M",
+    pig: "P",
+    spark: "S"
+  };
+  return map[word] ?? "A";
+}
+
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);

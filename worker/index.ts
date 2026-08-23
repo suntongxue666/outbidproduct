@@ -1,0 +1,635 @@
+import { Hono } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
+import { CreemAdapter } from "./payments";
+
+type Bindings = {
+  DB: D1Database;
+  AVATARS: R2Bucket;
+  APP_URL: string;
+  MIN_BID_CENTS: string;
+  MIN_INCREMENT_CENTS: string;
+  MAX_GROUP_SIZE: string;
+  OPEN_NEXT_GROUP_AT: string;
+  MIN_VISIBLE_GROUP_SIZE: string;
+  PAYPAL_CLIENT_ID?: string;
+  PAYPAL_CLIENT_SECRET?: string;
+  PAYPAL_WEBHOOK_ID?: string;
+  CREEM_API_KEY?: string;
+  CREEM_API_BASE?: string;
+  CREEM_PRODUCT_ID?: string;
+  CREEM_WEBHOOK_SECRET?: string;
+};
+
+type Variables = {
+  ownerId: string;
+};
+
+type Platform = "instagram" | "tiktok" | "x";
+
+const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+
+app.use("*", async (c, next) => {
+  if (c.req.path.startsWith("/api/webhooks/")) {
+    await next();
+    return;
+  }
+  const ownerId = await ensureOwner(c.env.DB, getCookie(c, "obs_session"));
+  c.set("ownerId", ownerId.ownerId);
+  if (ownerId.sessionToken) {
+    setCookie(c, "obs_session", ownerId.sessionToken, {
+      httpOnly: true,
+      secure: true,
+      sameSite: "Lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 180
+    });
+  }
+  await next();
+});
+
+app.get("/api/session", (c) => c.json({ ownerId: c.get("ownerId") }));
+
+app.post("/api/profile/preview", async (c) => {
+  const body = await c.req.json<{ input: string }>();
+  const parsed = parseProfileInput(body.input);
+  if (!parsed) return c.json({ error: "Unsupported social profile URL" }, 400);
+
+  const existing = await c.env.DB.prepare(
+    "SELECT id, owner_id, platform, username, display_name, bio, profile_url, avatar_url, followers_count, following_count, posts_count, is_verified FROM social_profiles WHERE platform = ? AND normalized_username = ?"
+  )
+    .bind(parsed.platform, parsed.normalizedUsername)
+    .first();
+
+  if (existing && existing.owner_id !== c.get("ownerId")) {
+    return c.json({ error: "Profile is already listed by another payer" }, 409);
+  }
+
+  const fetched = await fetchPublicProfile(parsed);
+  return c.json({
+    platform: parsed.platform,
+    username: parsed.username,
+    normalizedUsername: parsed.normalizedUsername,
+    profileUrl: parsed.profileUrl,
+    displayName: existing?.display_name ?? fetched.displayName,
+    bio: existing?.bio ?? fetched.bio,
+    avatarUrl: existing?.avatar_url ?? fetched.avatarUrl,
+    followersCount: existing?.followers_count ?? fetched.followersCount,
+    followingCount: existing?.following_count ?? fetched.followingCount,
+    postsCount: existing?.posts_count ?? fetched.postsCount,
+    isVerified: Boolean(existing?.is_verified ?? fetched.isVerified),
+    existingProfileId: existing?.id ?? null
+  });
+});
+
+app.get("/api/groups", async (c) => {
+  const groups = await c.env.DB.prepare(
+    "SELECT id, group_number, status, member_count, max_members, visible_min_members FROM bid_groups WHERE status IN ('warming', 'open', 'full') ORDER BY group_number ASC"
+  ).all();
+  return c.json({ groups: groups.results });
+});
+
+app.get("/api/groups/:number", async (c) => {
+  const number = Number(c.req.param("number"));
+  const group = await c.env.DB.prepare("SELECT id, group_number, status, member_count, max_members, visible_min_members FROM bid_groups WHERE group_number = ?")
+    .bind(number)
+    .first<{ id: string }>();
+  if (!group) return c.json({ error: "Group not found" }, 404);
+
+  const profiles = await c.env.DB.prepare(
+    `SELECT id, platform, username, display_name, bio, profile_url, avatar_url, fallback_avatar_bg, fallback_avatar_emoji,
+      followers_count, following_count, posts_count, is_verified, total_bid_cents, bid_reached_at
+     FROM social_profiles
+     WHERE group_id = ? AND status = 'active'
+     ORDER BY total_bid_cents DESC, bid_reached_at ASC, id ASC
+     LIMIT 100`
+  )
+    .bind(group.id)
+    .all();
+
+  return c.json({ group, profiles: profiles.results });
+});
+
+app.post("/api/orders", async (c) => {
+  const body = await c.req.json<{
+    input: string;
+    amountCents: number;
+    currency?: string;
+    paymentProvider?: "paypal" | "creem";
+    avatarUrl?: string;
+  }>();
+  const parsed = parseProfileInput(body.input);
+  if (!parsed) return c.json({ error: "Unsupported social profile URL" }, 400);
+
+  const amountCents = Math.trunc(body.amountCents);
+  if (!Number.isInteger(amountCents) || amountCents < numberEnv(c.env.MIN_BID_CENTS, 100)) {
+    return c.json({ error: "Bid is below minimum" }, 400);
+  }
+
+  const ownerId = c.get("ownerId");
+  const existing = await c.env.DB.prepare("SELECT id, owner_id, group_id FROM social_profiles WHERE platform = ? AND normalized_username = ?")
+    .bind(parsed.platform, parsed.normalizedUsername)
+    .first<{ id: string; owner_id: string; group_id: string }>();
+
+  if (existing && existing.owner_id !== ownerId) {
+    return c.json({ error: "Profile is already listed by another payer" }, 409);
+  }
+  if (existing && amountCents < numberEnv(c.env.MIN_INCREMENT_CENTS, 100)) {
+    return c.json({ error: "Top-up is below minimum increment" }, 400);
+  }
+
+  const orderId = crypto.randomUUID();
+  const provider = body.paymentProvider ?? "creem";
+  const draft = {
+    ...parsed,
+    ...(await fetchPublicProfile(parsed)),
+    avatarUrl: sanitizeAvatarUrl(body.avatarUrl)
+  };
+
+  const orderType = existing ? "top_up" : "initial";
+  const targetGroup = existing ? null : await chooseWritableGroup(c.env.DB, runtimeGroupConfig(c.env));
+  const groupId = existing?.group_id ?? targetGroup?.id ?? null;
+  const minimumRequiredCents = existing ? numberEnv(c.env.MIN_INCREMENT_CENTS, 100) : await minimumInitialBidCents(c.env.DB, groupId, numberEnv(c.env.MIN_BID_CENTS, 100), numberEnv(c.env.MIN_INCREMENT_CENTS, 100));
+
+  if (amountCents < minimumRequiredCents) {
+    return c.json({ error: "Bid is below required amount", minimumRequiredCents }, 400);
+  }
+
+  await c.env.DB.prepare(
+    `INSERT INTO orders
+      (id, owner_id, profile_id, group_id, platform, username, order_type, amount_cents, currency, status, payment_provider, profile_draft_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+  )
+    .bind(
+      orderId,
+      ownerId,
+      existing?.id ?? null,
+      groupId,
+      parsed.platform,
+      parsed.username,
+      orderType,
+      amountCents,
+      body.currency ?? "USD",
+      provider,
+      JSON.stringify(draft)
+    )
+    .run();
+
+  if (provider === "creem") {
+    try {
+      const checkout = await createCreemCheckout(c.env, {
+        orderId,
+        amountCents,
+        currency: body.currency ?? "USD",
+        description: `OutbidSocial ${orderType === "initial" ? "initial bid" : "top-up"} for @${parsed.username}`,
+        listingId: existing?.id ?? `draft_${orderId}`,
+        groupId,
+        paymentType: orderType === "initial" ? "initial_bid" : "top_up"
+      });
+      await c.env.DB.prepare("UPDATE orders SET provider_checkout_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(checkout.checkoutId, orderId).run();
+      return c.json({
+        orderId,
+        provider,
+        checkoutId: checkout.checkoutId,
+        checkoutUrl: checkout.checkoutUrl,
+        minimumRequiredCents
+      });
+    } catch (error) {
+      await c.env.DB.prepare("UPDATE orders SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(orderId).run();
+      return c.json({ error: error instanceof Error ? error.message : "Creem checkout failed" }, 502);
+    }
+  }
+
+  return c.json({
+    orderId,
+    provider,
+    checkoutUrl: `${c.env.APP_URL}/pay/${provider}?order_id=${orderId}`,
+    note: "Create the provider checkout with this order id in metadata. Do not mark paid until webhook verification succeeds."
+  });
+});
+
+app.post("/api/webhooks/paypal", async (c) => {
+  const rawBody = await c.req.text();
+  const event = JSON.parse(rawBody) as { id?: string; event_type?: string; resource?: { custom_id?: string; invoice_id?: string; amount?: { value?: string; currency_code?: string }; payer?: { email_address?: string } } };
+
+  const verified = await verifyPayPalWebhook(c.env, c.req.raw, rawBody);
+  if (!verified) return c.json({ error: "Invalid webhook signature" }, 401);
+
+  const orderId = event.resource?.custom_id ?? event.resource?.invoice_id;
+  if (!event.id || !orderId || event.event_type !== "CHECKOUT.ORDER.APPROVED") {
+    return c.json({ received: true, ignored: true });
+  }
+
+  await applyPaidOrder(c.env.DB, {
+    provider: "paypal",
+    eventId: event.id,
+    orderId,
+    providerPaymentId: event.id,
+    payerEmail: event.resource?.payer?.email_address ?? null,
+    maxGroupSize: numberEnv(c.env.MAX_GROUP_SIZE, 100),
+    openNextGroupAt: numberEnv(c.env.OPEN_NEXT_GROUP_AT, 70),
+    minVisibleGroupSize: numberEnv(c.env.MIN_VISIBLE_GROUP_SIZE, 10)
+  });
+
+  return c.json({ received: true });
+});
+
+app.post("/api/webhooks/creem", async (c) => {
+  const rawBody = await c.req.text();
+  const event = JSON.parse(rawBody) as CreemWebhookEvent;
+  const verified = await verifyCreemWebhook(c.env, c.req.raw, rawBody);
+  if (!verified) return c.json({ error: "Invalid webhook signature" }, 401);
+
+  const eventType = event.eventType ?? event.type;
+  if (eventType === "refund.created" || eventType === "dispute.created") {
+    await markCreemOrderException(c.env.DB, event, eventType);
+    return c.json({ received: true });
+  }
+
+  if (!event.id || eventType !== "checkout.completed") {
+    return c.json({ received: true, ignored: true });
+  }
+
+  const creem = parseCreemCheckoutEvent(event);
+  if (!creem.orderId) return c.json({ received: true, ignored: true });
+
+  const order = await c.env.DB.prepare("SELECT amount_cents, currency, status FROM orders WHERE id = ?").bind(creem.orderId).first<{ amount_cents: number; currency: string; status: string }>();
+  if (!order) return c.json({ received: true, ignored: true });
+  if (creem.amountCents !== null && creem.amountCents !== order.amount_cents) {
+    await c.env.DB.prepare("UPDATE orders SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending'").bind(creem.orderId).run();
+    return c.json({ error: "Creem amount mismatch" }, 400);
+  }
+
+  await applyPaidOrder(c.env.DB, {
+    provider: "creem",
+    eventId: event.id,
+    orderId: creem.orderId,
+    providerPaymentId: creem.paymentId ?? event.id,
+    payerEmail: creem.customerEmail,
+    ...runtimeGroupConfig(c.env)
+  });
+  return c.json({ received: true });
+});
+
+app.get("/api/me/listings", async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT p.*, g.group_number
+     FROM social_profiles p
+     JOIN bid_groups g ON g.id = p.group_id
+     WHERE p.owner_id = ?
+     ORDER BY p.created_at DESC`
+  )
+    .bind(c.get("ownerId"))
+    .all();
+  return c.json({ profiles: rows.results });
+});
+
+app.get("/api/me/orders", async (c) => {
+  const rows = await c.env.DB.prepare("SELECT * FROM orders WHERE owner_id = ? ORDER BY created_at DESC").bind(c.get("ownerId")).all();
+  return c.json({ orders: rows.results });
+});
+
+async function applyPaidOrder(
+  db: D1Database,
+  input: {
+    provider: string;
+    eventId: string;
+    orderId: string;
+    providerPaymentId: string;
+    payerEmail: string | null;
+    maxGroupSize: number;
+    openNextGroupAt: number;
+    minVisibleGroupSize: number;
+  }
+) {
+  const existingEvent = await db.prepare("SELECT id FROM payment_events WHERE provider = ? AND provider_event_id = ?").bind(input.provider, input.eventId).first();
+  if (existingEvent) return;
+
+  const order = await db.prepare("SELECT * FROM orders WHERE id = ?").bind(input.orderId).first<Record<string, string | number | null>>();
+  if (!order || order.status !== "pending") return;
+
+  const eventId = crypto.randomUUID();
+  await db.prepare("INSERT INTO payment_events (id, provider, provider_event_id, order_id, event_type) VALUES (?, ?, ?, ?, 'paid')")
+    .bind(eventId, input.provider, input.eventId, input.orderId)
+    .run();
+
+  if (order.profile_id) {
+    await db.batch([
+      db.prepare(
+        `UPDATE social_profiles
+         SET total_bid_cents = total_bid_cents + ?, bid_reached_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND owner_id = ?`
+      ).bind(order.amount_cents, order.profile_id, order.owner_id),
+      db.prepare(
+        `UPDATE orders
+         SET status = 'paid', provider_payment_id = ?, payer_email = ?, paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`
+      ).bind(input.providerPaymentId, input.payerEmail, input.orderId),
+      db.prepare("UPDATE payment_events SET processed_at = CURRENT_TIMESTAMP WHERE id = ?").bind(eventId)
+    ]);
+    return;
+  }
+
+  const group = order.group_id ? { id: String(order.group_id) } : await chooseWritableGroup(db, input);
+  const draft = JSON.parse(String(order.profile_draft_json));
+  const fallback = fallbackAvatar(draft.normalizedUsername);
+  const profileId = crypto.randomUUID();
+
+  await db.batch([
+    db.prepare(
+      `INSERT INTO social_profiles
+        (id, owner_id, group_id, platform, username, normalized_username, display_name, bio, profile_url, avatar_url,
+         fallback_avatar_bg, fallback_avatar_emoji, followers_count, following_count, posts_count, is_verified,
+         total_bid_cents, bid_reached_at, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'active')`
+    ).bind(
+      profileId,
+      order.owner_id,
+      group.id,
+      draft.platform,
+      draft.username,
+      draft.normalizedUsername,
+      draft.displayName,
+      draft.bio,
+      draft.profileUrl,
+      draft.avatarUrl,
+      fallback.bg,
+      fallback.emoji,
+      draft.followersCount,
+      draft.followingCount,
+      draft.postsCount,
+      draft.isVerified ? 1 : 0,
+      order.amount_cents
+    ),
+    db.prepare("UPDATE bid_groups SET member_count = member_count + 1, status = CASE WHEN member_count + 1 >= max_members THEN 'full' WHEN member_count + 1 >= visible_min_members THEN 'open' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+      .bind(group.id),
+    db.prepare(
+      `UPDATE orders
+       SET status = 'paid', profile_id = ?, group_id = ?, provider_payment_id = ?, payer_email = ?, paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`
+    ).bind(profileId, group.id, input.providerPaymentId, input.payerEmail, input.orderId),
+    db.prepare("UPDATE payment_events SET processed_at = CURRENT_TIMESTAMP WHERE id = ?").bind(eventId)
+  ]);
+}
+
+async function chooseWritableGroup(db: D1Database, config: { maxGroupSize: number; openNextGroupAt: number; minVisibleGroupSize: number }) {
+  const group =
+    (await db.prepare("SELECT * FROM bid_groups WHERE status IN ('warming', 'open') AND member_count < ? ORDER BY group_number ASC LIMIT 1")
+      .bind(config.openNextGroupAt)
+      .first<{ id: string }>()) ??
+    (await db.prepare("SELECT * FROM bid_groups WHERE status IN ('warming', 'open') AND member_count < max_members ORDER BY group_number ASC LIMIT 1").first<{ id: string }>());
+
+  if (group) return group;
+
+  const last = await db.prepare("SELECT COALESCE(MAX(group_number), 0) as max_group_number FROM bid_groups").first<{ max_group_number: number }>();
+  const id = crypto.randomUUID();
+  await db.prepare("INSERT INTO bid_groups (id, group_number, status, max_members, visible_min_members) VALUES (?, ?, 'warming', ?, ?)")
+    .bind(id, (last?.max_group_number ?? 0) + 1, config.maxGroupSize, config.minVisibleGroupSize)
+    .run();
+  return { id };
+}
+
+async function minimumInitialBidCents(db: D1Database, groupId: string | null, floorCents: number, incrementCents: number) {
+  if (!groupId) return floorCents;
+  const leader = await db.prepare("SELECT total_bid_cents FROM social_profiles WHERE group_id = ? AND status = 'active' ORDER BY total_bid_cents DESC, bid_reached_at ASC, id ASC LIMIT 1")
+    .bind(groupId)
+    .first<{ total_bid_cents: number }>();
+  return Math.max(floorCents, (leader?.total_bid_cents ?? 0) + incrementCents);
+}
+
+function runtimeGroupConfig(env: Bindings) {
+  return {
+    maxGroupSize: numberEnv(env.MAX_GROUP_SIZE, 100),
+    openNextGroupAt: numberEnv(env.OPEN_NEXT_GROUP_AT, 70),
+    minVisibleGroupSize: numberEnv(env.MIN_VISIBLE_GROUP_SIZE, 10)
+  };
+}
+
+async function createCreemCheckout(
+  env: Bindings,
+  input: {
+    orderId: string;
+    amountCents: number;
+    currency: string;
+    description: string;
+    listingId: string;
+    groupId: string | null;
+    paymentType: "initial_bid" | "top_up";
+  }
+) {
+  if (!env.CREEM_API_KEY || !env.CREEM_PRODUCT_ID) {
+    throw new Error("Creem is not configured. Set CREEM_API_KEY and CREEM_PRODUCT_ID.");
+  }
+  const adapter = new CreemAdapter(env.CREEM_API_KEY, env.CREEM_PRODUCT_ID, env.CREEM_API_BASE ?? "https://test-api.creem.io");
+  return adapter.createCheckout({
+    orderId: input.orderId,
+    productId: env.CREEM_PRODUCT_ID,
+    amountCents: input.amountCents,
+    currency: input.currency,
+    description: input.description,
+    successUrl: `${env.APP_URL}/payment/success?order_id=${input.orderId}`,
+    cancelUrl: `${env.APP_URL}/payment/cancel?order_id=${input.orderId}`,
+    metadata: {
+      listing_id: input.listingId,
+      group_id: input.groupId,
+      payment_type: input.paymentType
+    }
+  });
+}
+
+type CreemWebhookEvent = {
+  id?: string;
+  type?: string;
+  eventType?: string;
+  object?: {
+    id?: string;
+    request_id?: string;
+    customer?: { email?: string } | string;
+    order?: {
+      id?: string;
+      amount?: number;
+      currency?: string;
+      status?: string;
+      customer?: { email?: string } | string;
+    };
+    metadata?: Record<string, unknown>;
+  };
+  data?: {
+    order_id?: string;
+    request_id?: string;
+    customer_email?: string;
+    payment_id?: string;
+    amount?: number;
+    metadata?: Record<string, unknown>;
+  };
+};
+
+function parseCreemCheckoutEvent(event: CreemWebhookEvent) {
+  const object = event.object;
+  const order = object?.order;
+  const metadata = object?.metadata ?? event.data?.metadata;
+  const orderId = object?.request_id ?? event.data?.request_id ?? event.data?.order_id ?? stringMeta(metadata, "order_id") ?? null;
+  const customer = order?.customer ?? object?.customer;
+  const customerEmail =
+    event.data?.customer_email ??
+    (typeof customer === "object" ? customer.email : null) ??
+    null;
+  return {
+    orderId,
+    paymentId: order?.id ?? event.data?.payment_id ?? object?.id ?? null,
+    amountCents: typeof order?.amount === "number" ? order.amount : typeof event.data?.amount === "number" ? event.data.amount : null,
+    currency: order?.currency ?? null,
+    customerEmail
+  };
+}
+
+async function markCreemOrderException(db: D1Database, event: CreemWebhookEvent, eventType: string) {
+  const parsed = parseCreemCheckoutEvent(event);
+  if (!event.id || !parsed.orderId) return;
+  const status = eventType === "refund.created" ? "refunded" : "disputed";
+  const inserted = await db.prepare("INSERT OR IGNORE INTO payment_events (id, provider, provider_event_id, order_id, event_type, processed_at) VALUES (?, 'creem', ?, ?, ?, CURRENT_TIMESTAMP)")
+    .bind(crypto.randomUUID(), event.id, parsed.orderId, eventType)
+    .run();
+  if ((inserted.meta.changes ?? 0) < 1) return;
+
+  const order = await db.prepare("SELECT id, profile_id, amount_cents, status FROM orders WHERE id = ?").bind(parsed.orderId).first<{ id: string; profile_id: string | null; amount_cents: number; status: string }>();
+  if (!order) return;
+  const statements = [db.prepare("UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(status, parsed.orderId)];
+  if (order.profile_id && order.status === "paid") {
+    statements.push(
+      db.prepare("UPDATE social_profiles SET total_bid_cents = max(0, total_bid_cents - ?), bid_reached_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(order.amount_cents, order.profile_id)
+    );
+  }
+  await db.batch(statements);
+}
+
+function stringMeta(metadata: Record<string, unknown> | undefined, key: string) {
+  const value = metadata?.[key];
+  return typeof value === "string" ? value : null;
+}
+
+async function ensureOwner(db: D1Database, sessionToken?: string) {
+  if (sessionToken) {
+    const tokenHash = await sha256(sessionToken);
+    const session = await db.prepare("SELECT owner_id FROM sessions WHERE token_hash = ? AND expires_at > CURRENT_TIMESTAMP").bind(tokenHash).first<{ owner_id: string }>();
+    if (session) {
+      await db.prepare("UPDATE sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE token_hash = ?").bind(tokenHash).run();
+      return { ownerId: session.owner_id };
+    }
+  }
+
+  const ownerId = await createUniqueOwnerId(db);
+  const sessionId = crypto.randomUUID();
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  await db.batch([
+    db.prepare("INSERT INTO owners (id) VALUES (?)").bind(ownerId),
+    db.prepare("INSERT INTO sessions (id, owner_id, token_hash, expires_at) VALUES (?, ?, ?, datetime('now', '+180 days'))").bind(sessionId, ownerId, await sha256(token))
+  ]);
+  return { ownerId, sessionToken: token };
+}
+
+async function createUniqueOwnerId(db: D1Database) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const id = `10${Math.floor(Math.random() * 1_000_000).toString().padStart(6, "0")}`;
+    const existing = await db.prepare("SELECT id FROM owners WHERE id = ?").bind(id).first();
+    if (!existing) return id;
+  }
+  throw new Error("Unable to allocate unique owner id");
+}
+
+function parseProfileInput(value: string): { platform: Platform; username: string; normalizedUsername: string; profileUrl: string } | null {
+  const trimmed = value.trim();
+  if (trimmed.startsWith("@")) {
+    const username = normalizeUsername(trimmed.slice(1));
+    return username ? { platform: "x", username, normalizedUsername: username, profileUrl: `https://x.com/${username}` } : null;
+  }
+
+  try {
+    const url = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
+    const host = url.hostname.replace(/^www\./, "").toLowerCase();
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (host === "instagram.com" && parts[0]) {
+      const username = normalizeUsername(parts[0]);
+      return { platform: "instagram", username, normalizedUsername: username, profileUrl: `https://www.instagram.com/${username}/` };
+    }
+    if (host === "tiktok.com" && parts[0]?.startsWith("@")) {
+      const username = normalizeUsername(parts[0].slice(1));
+      return { platform: "tiktok", username, normalizedUsername: username, profileUrl: `https://www.tiktok.com/@${username}` };
+    }
+    if ((host === "x.com" || host === "twitter.com") && parts[0]) {
+      const username = normalizeUsername(parts[0]);
+      return { platform: "x", username, normalizedUsername: username, profileUrl: `https://x.com/${username}` };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function fetchPublicProfile(parsed: { platform: Platform; username: string }) {
+  const seed = Math.abs([...parsed.username].reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) | 0, 7));
+  return {
+    displayName: parsed.username.replace(/[._-]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase()),
+    bio: `Public ${parsed.platform} profile. Live scraping adapter can fill this from approved host metadata.`,
+    avatarUrl: null,
+    followersCount: 1200 + (seed % 900000),
+    followingCount: 80 + (seed % 1200),
+    postsCount: 12 + (seed % 5000),
+    isVerified: seed % 5 === 0
+  };
+}
+
+function sanitizeAvatarUrl(value?: string) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function fallbackAvatar(username: string) {
+  const bgs = ["#FCE7F3", "#E0F2FE", "#DCFCE7", "#FEF3C7", "#EDE9FE", "#FFEDD5", "#CCFBF1", "#F1F5F9"];
+  const marks = ["C", "D", "P", "B", "F", "R", "K", "T", "L", "G", "M", "P"];
+  const seed = Math.abs([...username].reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) | 0, 7));
+  return { bg: bgs[seed % bgs.length], emoji: marks[seed % marks.length] };
+}
+
+function normalizeUsername(username: string) {
+  return username.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9._-]/g, "");
+}
+
+function numberEnv(value: string | undefined, fallback: number) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+async function sha256(value: string) {
+  const buffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function verifyPayPalWebhook(env: Bindings, request: Request, rawBody: string) {
+  void request;
+  void rawBody;
+  if (!env.PAYPAL_WEBHOOK_ID) return false;
+  return false;
+}
+
+async function verifyCreemWebhook(env: Bindings, request: Request, rawBody: string) {
+  if (!env.CREEM_WEBHOOK_SECRET) return false;
+  const signature = request.headers.get("creem-signature");
+  if (!signature) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.CREEM_WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const expected = hexToBytes(signature);
+  return crypto.subtle.verify("HMAC", key, expected, new TextEncoder().encode(rawBody));
+}
+
+function hexToBytes(hex: string) {
+  const clean = hex.replace(/^sha256=/, "");
+  return new Uint8Array(clean.match(/.{1,2}/g)?.map((byte) => Number.parseInt(byte, 16)) ?? []);
+}
+
+export default app;

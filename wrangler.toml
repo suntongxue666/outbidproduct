@@ -1,0 +1,22 @@
+name = "outbid-social"
+main = "worker/index.ts"
+compatibility_date = "2026-08-23"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "outbid-social"
+database_id = "3992f197-0e6c-4355-b6f7-bd75095d36f7"
+
+[[r2_buckets]]
+binding = "AVATARS"
+bucket_name = "outbid-social-avatars"
+
+[vars]
+APP_URL = "https://outbidsocial.com"
+MIN_BID_CENTS = "100"
+MIN_INCREMENT_CENTS = "100"
+MAX_GROUP_SIZE = "100"
+OPEN_NEXT_GROUP_AT = "70"
+MIN_VISIBLE_GROUP_SIZE = "10"
+CREEM_API_BASE = "https://test-api.creem.io"
+CREEM_PRODUCT_ID = "prod_VIAZqvcMTdVUBm4hUvX13"
