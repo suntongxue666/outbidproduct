@@ -65,6 +65,32 @@ type Preview = {
   isVerified: boolean;
 };
 
+type ApiGroupRow = {
+  group_number: number;
+  status: GroupStatus;
+  max_members: number;
+  visible_min_members: number;
+};
+
+type ApiProfileRow = {
+  id: string;
+  owner_id?: string;
+  platform: Platform;
+  username: string;
+  display_name?: string | null;
+  bio?: string | null;
+  profile_url: string;
+  avatar_url?: string | null;
+  fallback_avatar_bg?: string | null;
+  fallback_avatar_emoji?: string | null;
+  followers_count?: number | null;
+  following_count?: number | null;
+  posts_count?: number | null;
+  is_verified?: number | boolean | null;
+  total_bid_cents: number;
+  bid_reached_at: string;
+};
+
 const currentOwnerId = getOrSetOwnerId();
 const minimumBidCents = 100;
 const minIncrementCents = 100;
@@ -218,6 +244,26 @@ function App() {
   useEffect(() => {
     setBidDollars(formatDollarsForInput(minimumClaimCents));
   }, [minimumClaimCents]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadRemoteRankings() {
+      try {
+        const remote = await fetchRemoteGroups(groups);
+        if (!cancelled && remote.length) {
+          setGroups((current) => mergeRemoteGroups(current, remote));
+        }
+      } catch {
+        // The local seed board remains usable if the Worker API is unavailable.
+      }
+    }
+    loadRemoteRankings();
+    const timer = window.setInterval(loadRemoteRankings, 8000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   function handlePreview() {
     const parsed = parseProfileInput(profileInput);
@@ -392,8 +438,8 @@ function App() {
           <div className="rank-list">
             {rankedProfiles.map((profile, index) => (
               <ProfileRow key={profile.id} profile={profile} rank={index + 1} onBoost={() => {
-                setProfileInput(profile.profileUrl);
-                setPreview(fakePreview(profile.platform, profile.username, profile.profileUrl, profile));
+                setProfileInput("");
+                setPreview(null);
                 setBidDollars(String(Math.ceil(nextBidToBeat(rankedProfiles, index) / 100)));
                 document.querySelector("#submit")?.scrollIntoView({ behavior: "smooth" });
               }} />
@@ -556,8 +602,17 @@ function PaymentReturnPage({ kind }: { kind: "success" | "cancel" }) {
       return;
     }
     let cancelled = false;
+    let confirmedReturn = false;
     async function checkOrder() {
       try {
+        if (!confirmedReturn && params.get("signature")) {
+          confirmedReturn = true;
+          await fetch(`/api/orders/${requestId}/confirm-creem-return`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(creemReturnParams(params))
+          });
+        }
         const response = await fetch(`/api/orders/${requestId}/status`);
         if (!response.ok) throw new Error("Order status unavailable");
         const payload = (await response.json()) as { status?: string };
@@ -835,7 +890,7 @@ function Avatar({ profile }: { profile: Pick<Profile, "displayName" | "avatarUrl
 function PlatformIcon({ platform }: { platform: Platform }) {
   if (platform === "instagram") return <Instagram size={16} />;
   if (platform === "x") return <X size={16} />;
-  return <span className="tiktok-dot" aria-label="TikTok" />;
+  return <img className="tiktok-icon" src="https://assets.streamlinehq.com/image/private/w_100,h_100,ar_1/f_auto/v1/icons/5/tiktok-icon-uk3om6qh7xlx7ly8eaqwkm.png/tiktok-icon-mqgb2llqxfg0eoy50fgzhe.png?_a=DATAiZAAZAA0" alt="TikTok" />;
 }
 
 function parseProfileInput(value: string): { platform: Platform; username: string; profileUrl: string } | null {
@@ -908,6 +963,81 @@ function persistGroups(groups: BidGroup[]) {
   localStorage.setItem("outbid-social-groups-v3", JSON.stringify(groups));
 }
 
+async function fetchRemoteGroups(baseGroups: BidGroup[]) {
+  const groupsResponse = await fetch("/api/groups");
+  if (!groupsResponse.ok) return [];
+  const groupsPayload = (await groupsResponse.json()) as { groups?: ApiGroupRow[] };
+  const groupNumbers = new Set([
+    ...baseGroups.map((group) => group.number),
+    ...(groupsPayload.groups ?? []).map((group) => group.group_number)
+  ]);
+
+  const remoteGroups = await Promise.all(
+    [...groupNumbers].sort((a, b) => a - b).map(async (number) => {
+      const response = await fetch(`/api/groups/${number}`);
+      if (!response.ok) return null;
+      const payload = (await response.json()) as { group: ApiGroupRow; profiles?: ApiProfileRow[] };
+      return {
+        number: payload.group.group_number,
+        status: payload.group.status,
+        visibleMinMembers: payload.group.visible_min_members,
+        maxMembers: payload.group.max_members,
+        profiles: (payload.profiles ?? []).map((profile) => mapApiProfile(profile, payload.group.group_number))
+      } satisfies BidGroup;
+    })
+  );
+
+  return remoteGroups.filter((group): group is BidGroup => Boolean(group));
+}
+
+function mergeRemoteGroups(current: BidGroup[], remote: BidGroup[]) {
+  const currentByNumber = new Map(current.map((group) => [group.number, group]));
+  const remoteByNumber = new Map(remote.map((group) => [group.number, group]));
+  const groupNumbers = new Set([...currentByNumber.keys(), ...remoteByNumber.keys()]);
+
+  return [...groupNumbers].sort((a, b) => a - b).map((number) => {
+    const localGroup = currentByNumber.get(number);
+    const remoteGroup = remoteByNumber.get(number);
+    if (!remoteGroup) return localGroup!;
+
+    const remoteKeys = new Set(remoteGroup.profiles.map((profile) => `${profile.platform}:${normalizeUsername(profile.username)}`));
+    const seedProfiles = (localGroup?.profiles ?? []).filter((profile) => profile.ownerId === "seed" && !remoteKeys.has(`${profile.platform}:${normalizeUsername(profile.username)}`));
+    const localOwnedProfiles = (localGroup?.profiles ?? []).filter((profile) => profile.ownerId !== "seed" && profile.id.startsWith("local-") && !remoteKeys.has(`${profile.platform}:${normalizeUsername(profile.username)}`));
+
+    return {
+      number,
+      status: remoteGroup.status,
+      visibleMinMembers: remoteGroup.visibleMinMembers,
+      maxMembers: remoteGroup.maxMembers,
+      profiles: rankProfiles([...remoteGroup.profiles, ...seedProfiles, ...localOwnedProfiles])
+    };
+  });
+}
+
+function mapApiProfile(profile: ApiProfileRow, groupNumber: number): Profile {
+  const fallback = pickFallback(normalizeUsername(profile.username));
+  return {
+    id: profile.id,
+    ownerId: profile.owner_id ?? "remote",
+    groupNumber,
+    platform: profile.platform,
+    username: profile.username,
+    displayName: profile.display_name ?? profile.username,
+    bio: profile.bio ?? "",
+    profileUrl: profile.profile_url,
+    avatarUrl: profile.avatar_url ?? undefined,
+    fallbackBg: profile.fallback_avatar_bg ?? fallback.bg,
+    fallbackEmoji: profile.fallback_avatar_emoji ?? fallback.emoji,
+    followers: profile.followers_count ?? 0,
+    following: profile.following_count ?? 0,
+    posts: profile.posts_count ?? 0,
+    isVerified: Boolean(profile.is_verified),
+    totalBidCents: profile.total_bid_cents,
+    bidReachedAt: profile.bid_reached_at,
+    clicks: 0
+  };
+}
+
 function rankProfiles(profiles: Profile[]) {
   return [...profiles].sort((a, b) => b.totalBidCents - a.totalBidCents || new Date(a.bidReachedAt).getTime() - new Date(b.bidReachedAt).getTime() || a.id.localeCompare(b.id));
 }
@@ -975,6 +1105,18 @@ function groupLabel(group: number) {
 
 function firstUuid(values: string[]) {
   return values.find((value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) ?? null;
+}
+
+function creemReturnParams(params: URLSearchParams) {
+  return {
+    checkout_id: params.get("checkout_id"),
+    order_id: params.get("order_id"),
+    customer_id: params.get("customer_id"),
+    subscription_id: params.get("subscription_id"),
+    product_id: params.get("product_id"),
+    request_id: params.get("request_id"),
+    signature: params.get("signature")
+  };
 }
 
 function emojiWord(word: string) {

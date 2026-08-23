@@ -96,7 +96,7 @@ app.get("/api/groups/:number", async (c) => {
   if (!group) return c.json({ error: "Group not found" }, 404);
 
   const profiles = await c.env.DB.prepare(
-    `SELECT id, platform, username, display_name, bio, profile_url, avatar_url, fallback_avatar_bg, fallback_avatar_emoji,
+    `SELECT id, owner_id, platform, username, display_name, bio, profile_url, avatar_url, fallback_avatar_bg, fallback_avatar_emoji,
       followers_count, following_count, posts_count, is_verified, total_bid_cents, bid_reached_at
      FROM social_profiles
      WHERE group_id = ? AND status = 'active'
@@ -301,6 +301,46 @@ app.get("/api/orders/:id/status", async (c) => {
     .first();
   if (!order) return c.json({ error: "Order not found" }, 404);
   return c.json(order);
+});
+
+app.post("/api/orders/:id/confirm-creem-return", async (c) => {
+  const orderId = c.req.param("id");
+  if (!isUuid(orderId)) return c.json({ error: "Invalid order id" }, 400);
+  if (!c.env.CREEM_API_KEY) return c.json({ error: "Creem is not configured" }, 500);
+
+  const body = await c.req.json<Record<string, string | null | undefined>>();
+  const requestId = body.request_id;
+  const checkoutId = body.checkout_id;
+  const creemOrderId = body.order_id;
+  const signature = body.signature;
+  if (requestId !== orderId || !checkoutId || !signature) {
+    return c.json({ error: "Missing Creem return parameters" }, 400);
+  }
+  if (body.product_id && body.product_id !== c.env.CREEM_PRODUCT_ID) {
+    return c.json({ error: "Creem product mismatch" }, 400);
+  }
+  const verified = await verifyCreemRedirectSignature(body, c.env.CREEM_API_KEY);
+  if (!verified) return c.json({ error: "Invalid Creem return signature" }, 401);
+
+  const order = await c.env.DB.prepare("SELECT id, owner_id, status, provider_checkout_id FROM orders WHERE id = ? AND owner_id = ?")
+    .bind(orderId, c.get("ownerId"))
+    .first<{ id: string; owner_id: string; status: string; provider_checkout_id: string | null }>();
+  if (!order) return c.json({ error: "Order not found" }, 404);
+  if (order.provider_checkout_id !== checkoutId) return c.json({ error: "Checkout mismatch" }, 400);
+  if (order.status === "paid") return c.json({ status: "paid" });
+  if (order.status !== "pending") return c.json({ status: order.status });
+
+  await applyPaidOrder(c.env.DB, {
+    provider: "creem",
+    eventId: `redirect:${checkoutId}:${creemOrderId ?? orderId}`,
+    orderId,
+    providerPaymentId: creemOrderId ?? checkoutId,
+    payerEmail: null,
+    ...runtimeGroupConfig(c.env)
+  });
+
+  const updated = await c.env.DB.prepare("SELECT status FROM orders WHERE id = ?").bind(orderId).first<{ status: string }>();
+  return c.json({ status: updated?.status ?? "pending" });
 });
 
 async function applyPaidOrder(
@@ -645,6 +685,29 @@ async function verifyCreemWebhook(env: Bindings, request: Request, rawBody: stri
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.CREEM_WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
   const expected = hexToBytes(signature);
   return crypto.subtle.verify("HMAC", key, expected, new TextEncoder().encode(rawBody));
+}
+
+async function verifyCreemRedirectSignature(params: Record<string, string | null | undefined>, apiKey: string) {
+  const signature = params.signature;
+  if (!signature) return false;
+  const signedPayload = Object.keys(params)
+    .filter((key) => key !== "signature")
+    .filter((key) => params[key] !== null && params[key] !== undefined && params[key] !== "" && params[key] !== "null")
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join("&");
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(apiKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signedPayload));
+  return timingSafeEqual(hexToBytes(signature), new Uint8Array(digest));
+}
+
+function timingSafeEqual(a: Uint8Array, b: Uint8Array) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    diff |= a[index] ^ b[index];
+  }
+  return diff === 0;
 }
 
 function hexToBytes(hex: string) {
