@@ -226,6 +226,7 @@ function App() {
   const [avatarOverride, setAvatarOverride] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
+  const [claimTargetRank, setClaimTargetRank] = useState(1);
   const [notice, setNotice] = useState("Creem checkout is the primary payment path. Rankings update only after a signed webhook confirms payment.");
 
   const selectedGroup = groups.find((group) => group.number === activeGroup) ?? groups[0];
@@ -281,6 +282,7 @@ function App() {
       return;
     }
     setSelectedClaimId(null);
+    setClaimTargetRank(1);
     setPreview(fakePreview(parsed.platform, parsed.username, parsed.profileUrl));
     setNotice(existing ? "识别到你的既有条目，可以支付差额继续上升。" : "账号资料已生成预览。正式环境会由服务器安全抓取公开资料，并防止内网探测等风险。");
   }
@@ -326,6 +328,8 @@ function App() {
     const index = groups.findIndex((group) => group.number === activeGroup);
     const next = groups[(index + direction + groups.length) % groups.length];
     setActiveGroup(next.number);
+    setSelectedClaimId(null);
+    setClaimTargetRank(1);
   }
 
   if (window.location.pathname === "/payment/success" || window.location.pathname === "/payment/cancel") {
@@ -362,7 +366,7 @@ function App() {
         </div>
 
         <h1>
-          Claim #1 in GROUP {groupLabel(selectedGroup.number)} for
+          Claim #{claimTargetRank} in GROUP {groupLabel(selectedGroup.number)} for
           <span className="amount-control">
             <button className="amount-step" onClick={() => setBidDollars(String(Math.max(1, Number(bidDollars || 0) - 1)))} aria-label="Decrease bid">-</button>
             <label className="amount-label" aria-label="Bid amount">
@@ -388,6 +392,7 @@ function App() {
             <input value={profileInput} onChange={(event) => {
               setProfileInput(event.target.value);
               setSelectedClaimId(null);
+              setClaimTargetRank(1);
             }} placeholder="Your social URL or @handle" />
           </div>
           <button className="preview-action" onClick={handlePreview} aria-label="Preview profile"><Search size={20} /></button>
@@ -430,7 +435,11 @@ function App() {
               <button className="icon-button" onClick={() => moveGroup(-1)} aria-label="Previous group"><ArrowLeft size={18} /></button>
               <div className="group-tabs" aria-label="Choose group">
                 {groups.map((group) => (
-                  <button className={group.number === activeGroup ? "active" : ""} key={group.number} onClick={() => setActiveGroup(group.number)}>
+                  <button className={group.number === activeGroup ? "active" : ""} key={group.number} onClick={() => {
+                    setActiveGroup(group.number);
+                    setSelectedClaimId(null);
+                    setClaimTargetRank(1);
+                  }}>
                     {groupLabel(group.number)}
                   </button>
                 ))}
@@ -443,6 +452,7 @@ function App() {
             {rankedProfiles.map((profile, index) => (
               <ProfileRow key={profile.id} profile={profile} rank={index + 1} isSelected={selectedClaimId === profile.id} onBoost={() => {
                 setSelectedClaimId(profile.id);
+                setClaimTargetRank(Math.max(1, index));
                 setProfileInput("");
                 setPreview(null);
                 setBidDollars(String(Math.ceil(nextBidToBeat(rankedProfiles, index) / 100)));
