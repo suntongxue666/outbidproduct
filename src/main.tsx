@@ -3,10 +3,10 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
   ArrowRight,
+  BarChart3,
   CheckCircle2,
   CircleDollarSign,
   ExternalLink,
-  Gem,
   Instagram,
   Layers3,
   Link2,
@@ -280,21 +280,20 @@ function App() {
     setActiveGroup(next.number);
   }
 
+  const staticPage = getStaticPage(window.location.pathname);
+  if (staticPage) {
+    return (
+      <main>
+        <SiteHeader />
+        <StaticPage page={staticPage} />
+        <SiteFooter />
+      </main>
+    );
+  }
+
   return (
     <main>
-      <header className="topbar">
-        <a className="brand" href="#">
-          <span className="brand-mark"><Gem size={18} /></span>
-          <span>OutbidSocial</span>
-        </a>
-        <nav>
-          <a href="#leaderboard">Leaderboard</a>
-          <a href="#rules">Rules</a>
-          <a href="#about">About</a>
-          <a href="#mine">My</a>
-          <button className="theme-button" aria-label="Theme preview"><Moon size={20} /></button>
-        </nav>
-      </header>
+      <SiteHeader />
 
       <section className="hero" id="submit">
         <div className="live-pill">
@@ -462,8 +461,240 @@ function App() {
           </div>
         )}
       </section>
+      <SiteFooter />
     </main>
   );
+}
+
+function SiteHeader() {
+  return (
+    <header className="topbar">
+      <a className="brand" href="/">
+        <span className="brand-mark"><BarChart3 size={20} /></span>
+        <span>OutbidSocial</span>
+      </a>
+      <nav>
+        <a href="/#leaderboard">Leaderboard</a>
+        <a href="/rules">Rules</a>
+        <a href="/about">About</a>
+        <a href="/#mine">My</a>
+        <button className="theme-button" aria-label="Theme preview"><Moon size={20} /></button>
+      </nav>
+    </header>
+  );
+}
+
+function SiteFooter() {
+  return (
+    <footer className="site-footer">
+      <div className="footer-brand">
+        <a className="brand" href="/">
+          <span className="brand-mark"><BarChart3 size={18} /></span>
+          <span>OutbidSocial</span>
+        </a>
+        <p>Paid social discovery, grouped leaderboards, verified one-time bids.</p>
+      </div>
+      <div className="footer-col">
+        <strong>Explore</strong>
+        <a href="/">Home</a>
+        <a href="/#leaderboard">Leaderboard</a>
+        <a href="/rules">Rules</a>
+        <a href="/about">About</a>
+        <a href="/sitemap.xml">Sitemap</a>
+      </div>
+      <div className="footer-col">
+        <strong>Contact</strong>
+        <a href="mailto:tiktreeapp@gmail.com">tiktreeapp@gmail.com</a>
+      </div>
+      <div className="footer-col">
+        <strong>Legal</strong>
+        <a href="/terms">Terms of Service</a>
+        <a href="/privacy">Privacy Policy</a>
+      </div>
+      <div className="footer-bottom">© 2026 OutbidSocial. All rights reserved.</div>
+    </footer>
+  );
+}
+
+type StaticPageContent = {
+  eyebrow: string;
+  title: string;
+  intro: string;
+  sections: Array<{ title: string; body: string[] }>;
+};
+
+function StaticPage({ page }: { page: StaticPageContent }) {
+  return (
+    <section className="legal-page">
+      <p>{page.eyebrow}</p>
+      <h1>{page.title}</h1>
+      <div className="legal-intro">{page.intro}</div>
+      <div className="legal-sections">
+        {page.sections.map((section) => (
+          <article key={section.title}>
+            <h2>{section.title}</h2>
+            {section.body.map((paragraph) => (
+              <p key={paragraph}>{paragraph}</p>
+            ))}
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function getStaticPage(pathname: string): StaticPageContent | null {
+  const pages: Record<string, StaticPageContent> = {
+    "/rules": {
+      eyebrow: "Rules",
+      title: "How OutbidSocial Works",
+      intro: "OutbidSocial is a public paid leaderboard for social profiles. Rank is earned by verified one-time payments, grouped automatically so attention is not captured by one global board.",
+      sections: [
+        {
+          title: "Ranking",
+          body: [
+            "Each group ranks active listings by total paid bid, highest first. If two listings have the same total bid, the listing that reached that amount first keeps the higher rank.",
+            "A new listing must meet the current required bid shown on the page. The minimum payment is $1.00, and payments are stored as integer cents. The page may suggest the amount required to claim #1 in the current group."
+          ]
+        },
+        {
+          title: "Groups",
+          body: [
+            "Listings are assigned to lettered groups automatically: A, B, C, and onward. Submitters cannot choose their group or move a listing between groups.",
+            "Groups keep exposure fair. Visitors can switch groups, and new groups become publicly visible as they grow."
+          ]
+        },
+        {
+          title: "What You Can List",
+          body: [
+            "You may submit one public Instagram, TikTok, or X profile URL or handle. Short links, private profiles, spam, impersonation, illegal content, adult content, and group chat or invite links are not allowed.",
+            "The payer manages the listing, but payment does not prove ownership of the underlying social account. Verification status is reserved for future account ownership checks."
+          ]
+        },
+        {
+          title: "After Payment",
+          body: [
+            "Redirecting back from checkout does not update rank. A completed, signed Creem webhook is required before a listing is published or a top-up is counted.",
+            "Refunds, disputes, chargebacks, or fraud reviews may reduce or remove the effective bid and change rank. Duplicate webhook events are processed idempotently."
+          ]
+        }
+      ]
+    },
+    "/about": {
+      eyebrow: "About",
+      title: "Built for Social Discovery",
+      intro: "OutbidSocial helps social profiles buy transparent placement without turning the entire site into a single winner-takes-all auction.",
+      sections: [
+        {
+          title: "Why Groups",
+          body: [
+            "A single leaderboard tends to over-reward the first few expensive bids. OutbidSocial uses automatic groups so more profiles can receive meaningful exposure while still rewarding higher bids inside each group."
+          ]
+        },
+        {
+          title: "Payments",
+          body: [
+            "Payments are one-time bids processed by Creem, with PayPal planned as a fallback. We do not sell subscriptions in the current product."
+          ]
+        },
+        {
+          title: "Contact",
+          body: ["Questions, abuse reports, and payment support: tiktreeapp@gmail.com"]
+        }
+      ]
+    },
+    "/terms": {
+      eyebrow: "Legal",
+      title: "Terms of Service",
+      intro: "Last updated: August 23, 2026. By accessing or using OutbidSocial, you agree to these Terms.",
+      sections: [
+        {
+          title: "Service",
+          body: [
+            "OutbidSocial provides a paid leaderboard for public social media profiles. Listings are ranked inside automatically assigned groups based on successful one-time payments.",
+            "We may modify, pause, remove, or refuse listings that violate these Terms, platform rules, payment rules, or applicable law."
+          ]
+        },
+        {
+          title: "Payments Through Creem",
+          body: [
+            "Payments are processed by third-party payment providers, currently Creem in test and production environments. By paying, you also agree to the applicable payment processor terms and policies.",
+            "Payments are one-time bids, not subscriptions. The payment amount is shown before checkout and is transmitted as an integer number of cents using custom pricing.",
+            "A checkout success page is not proof of payment. A listing is created, topped up, or reranked only after our server receives and verifies the signed payment webhook."
+          ]
+        },
+        {
+          title: "Refunds and Disputes",
+          body: [
+            "Because bids purchase immediate digital placement, completed payments are generally non-refundable unless required by law or approved by us or the payment processor.",
+            "Refunds, disputes, chargebacks, fraud reviews, or payment reversals may reduce the effective bid, remove a listing, or change ranking."
+          ]
+        },
+        {
+          title: "User Responsibilities",
+          body: [
+            "You are responsible for the profile URL or handle you submit. You may not submit spam, impersonation, adult content, illegal content, malware, misleading content, or private/inaccessible profiles.",
+            "Payment gives you management rights for the listing in OutbidSocial, but it does not prove that you own the social media account."
+          ]
+        },
+        {
+          title: "Disclaimers",
+          body: [
+            "The service is provided as is. We do not guarantee traffic, clicks, follower growth, sales, uninterrupted availability, or any particular business outcome.",
+            "To the maximum extent permitted by law, OutbidSocial is not liable for indirect, incidental, consequential, or lost-profit damages."
+          ]
+        },
+        {
+          title: "Contact",
+          body: ["For questions about these Terms, contact tiktreeapp@gmail.com."]
+        }
+      ]
+    },
+    "/privacy": {
+      eyebrow: "Legal",
+      title: "Privacy Policy",
+      intro: "Last updated: August 23, 2026. This policy explains what OutbidSocial collects and how we use it.",
+      sections: [
+        {
+          title: "Information We Collect",
+          body: [
+            "We create an anonymous owner ID and session cookie so you can manage listings from the same browser. The owner ID is an eight-digit numeric identifier beginning with 10.",
+            "When you submit a profile, we store the platform, username, normalized URL, public profile metadata, avatar choices, group assignment, bid totals, and listing status.",
+            "For payments, Creem or other payment processors collect and process payment details. We do not store full card numbers or bank account information. We store order IDs, checkout IDs, payment status, payer email when provided, webhook event IDs, amounts, refunds, and dispute status."
+          ]
+        },
+        {
+          title: "How We Use Information",
+          body: [
+            "We use information to preview profiles, create orders, verify payment webhooks, update rankings, prevent duplicate ownership claims, manage refunds or disputes, and improve the service.",
+            "We may record impressions and clicks to measure listing performance and detect abuse."
+          ]
+        },
+        {
+          title: "Sharing",
+          body: [
+            "We do not sell personal information. We share data only with service providers needed to operate the product, including payment processors such as Creem, hosting providers such as Cloudflare, or when required by law.",
+            "Listings are public. Public profile information, rank, group, and bid amount may be visible to visitors."
+          ]
+        },
+        {
+          title: "Security and Retention",
+          body: [
+            "We use reasonable technical measures such as secure cookies, hashed session tokens, webhook signature verification, and database access controls.",
+            "We retain order and payment event records for audit, fraud prevention, accounting, and legal compliance."
+          ]
+        },
+        {
+          title: "Your Choices",
+          body: [
+            "You can request help with listing management, access, correction, or deletion by contacting us. Some payment and audit records may need to be retained where required by law or platform policy.",
+            "Contact: tiktreeapp@gmail.com."
+          ]
+        }
+      ]
+    }
+  };
+  return pages[pathname] ?? null;
 }
 
 function ProfileRow({ profile, rank, onBoost }: { profile: Profile; rank: number; onBoost: () => void }) {
