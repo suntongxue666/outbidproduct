@@ -220,6 +220,7 @@ const seedProfiles: Profile[] = [
 function App() {
   const [groups, setGroups] = useState<BidGroup[]>(() => loadGroups());
   const [activeGroup, setActiveGroup] = useState(() => stableInitialGroup(loadGroups()));
+  const [onlineCount] = useState(() => randomOnlineCount());
   const [profileInput, setProfileInput] = useState("");
   const [bidDollars, setBidDollars] = useState("25");
   const [avatarOverride, setAvatarOverride] = useState("");
@@ -353,7 +354,7 @@ function App() {
       <section className="hero" id="submit">
         <div className="live-pill">
           <span className="online-dot" />
-          <strong>{selectedGroup.profiles.length * 97 + 433} online</strong>
+          <strong>{onlineCount} online</strong>
           <span>· {groups.reduce((sum, group) => sum + group.profiles.length, 0).toLocaleString()} promoted accounts</span>
           <span>· GROUP {groupLabel(selectedGroup.number)}</span>
         </div>
@@ -849,7 +850,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
 
 function ProfileRow({ profile, rank, onBoost }: { profile: Profile; rank: number; onBoost: () => void }) {
   return (
-    <article className={`profile-row ${rank <= 3 ? "top-rank" : ""}`}>
+    <article className={`profile-row ${rank <= 3 ? `top-rank rank-${rank}` : ""}`}>
       <a className="profile-click-target" href={profile.profileUrl} target="_blank" rel="noreferrer" aria-label={`Open ${profile.displayName}`}>
         <div className="rank">#{rank}</div>
         <Avatar profile={profile} />
@@ -859,8 +860,12 @@ function ProfileRow({ profile, rank, onBoost }: { profile: Profile; rank: number
             {profile.isVerified && <CheckCircle2 size={16} />}
             <PlatformIcon platform={profile.platform} />
           </div>
-          <span>@{profile.username} · {compactNumber(profile.followers)} followers · {profile.clicks.toLocaleString()} clicks</span>
+          <span>@{profile.username} · {compactNumber(profile.followers)} followers</span>
           <p>{profile.bio}</p>
+          <div className="profile-meta">
+            <span>{relativeAddedTime(profile.bidReachedAt)}</span>
+            <strong>{profile.clicks.toLocaleString()} clicks</strong>
+          </div>
         </div>
       </a>
       <div className="bid-stack">
@@ -1093,6 +1098,27 @@ function normalizeMoneyInput(value: string) {
 
 function compactNumber(value: number) {
   return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
+function relativeAddedTime(value: string) {
+  const date = new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z");
+  const time = date.getTime();
+  if (!Number.isFinite(time)) return "just now";
+  const seconds = Math.max(1, Math.floor((Date.now() - time) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hours ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} days ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} months ago`;
+  return `${Math.floor(months / 12)} years ago`;
+}
+
+function randomOnlineCount() {
+  return 11 + Math.floor(Math.random() * 89);
 }
 
 function platformLabel(platform: Platform) {
