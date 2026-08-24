@@ -10,8 +10,8 @@ import {
   Layers3,
   Link2,
   Moon,
-  Search,
   ShieldCheck,
+  Sun,
   Triangle,
   Trophy,
   UserRound,
@@ -232,9 +232,23 @@ function App() {
   }
 
   async function handlePay() {
-    if (!preview) {
-      handlePreview();
-      return;
+    let paymentPreview = preview;
+    if (!paymentPreview) {
+      const parsed = parseProfileInput(profileInput);
+      if (!parsed) {
+        setNotice("请输入 Instagram、TikTok、X/Twitter 的主页链接或 @username。");
+        return;
+      }
+      const existing = groups.flatMap((group) => group.profiles).find((profile) => profile.platform === parsed.platform && normalizeUsername(profile.username) === parsed.username);
+      if (existing && existing.ownerId !== currentOwnerId) {
+        setNotice("这个账号已经在榜上。MVP 中只有原付款人可以继续加价或修改头像。");
+        return;
+      }
+      paymentPreview = fakePreview(parsed.platform, parsed.username, parsed.profileUrl);
+      setSelectedClaimId(null);
+      setClaimTargetRank(1);
+      setPreview(paymentPreview);
+      setNotice(existing ? "识别到你的既有条目，可以支付差额继续上升。" : "账号资料已生成预览。正式环境会由服务器安全抓取公开资料，并防止内网探测等风险。");
     }
     const bidCents = Math.round(Number(bidDollars) * 100);
     if (!Number.isFinite(bidCents) || bidCents < minimumBidCents) {
@@ -247,7 +261,7 @@ function App() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          input: preview.profileUrl,
+          input: paymentPreview.profileUrl,
           amountCents: bidCents,
           currency: "USD",
           paymentProvider: "creem",
@@ -339,7 +353,6 @@ function App() {
               setClaimTargetRank(1);
             }} placeholder="Your social URL or @handle" />
           </div>
-          <button className="preview-action" onClick={handlePreview} aria-label="Preview profile"><Search size={20} /></button>
           <button className={`outbid-action ${profileInput.trim() ? "is-ready" : ""}`} onClick={handlePay}>
             <CircleDollarSign size={20} />
             Outbid
@@ -513,6 +526,13 @@ function App() {
 }
 
 function SiteHeader() {
+  const [theme, setTheme] = useState<"light" | "dark">(() => (localStorage.getItem("outbid-social-theme") === "dark" ? "dark" : "light"));
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("outbid-social-theme", theme);
+  }, [theme]);
+
   return (
     <header className="topbar">
       <a className="brand" href="/">
@@ -524,7 +544,9 @@ function SiteHeader() {
         <a href="/rules">Rules</a>
         <a href="/about">About</a>
         <a href="/#mine">My</a>
-        <button className="theme-button" aria-label="Theme preview"><Moon size={20} /></button>
+        <button className="theme-button" onClick={() => setTheme((current) => (current === "dark" ? "light" : "dark"))} aria-label="Toggle theme">
+          {theme === "dark" ? <Sun size={20} /> : <Moon size={20} />}
+        </button>
       </nav>
     </header>
   );
