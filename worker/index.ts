@@ -184,7 +184,11 @@ app.post("/api/orders", async (c) => {
   const orderType = existing ? "top_up" : "initial";
   const targetGroup = existing ? null : await chooseWritableGroup(c.env.DB, runtimeGroupConfig(c.env));
   const groupId = existing?.group_id ?? targetGroup?.id ?? null;
-  const minimumRequiredCents = existing ? numberEnv(c.env.MIN_INCREMENT_CENTS, 100) : await minimumInitialBidCents(c.env.DB, groupId, numberEnv(c.env.MIN_BID_CENTS, 100), numberEnv(c.env.MIN_INCREMENT_CENTS, 100));
+  const minimumRequiredCents = provider === "free"
+    ? numberEnv(c.env.MIN_BID_CENTS, 100)
+    : existing
+      ? numberEnv(c.env.MIN_INCREMENT_CENTS, 100)
+      : await minimumInitialBidCents(c.env.DB, groupId, numberEnv(c.env.MIN_BID_CENTS, 100), numberEnv(c.env.MIN_INCREMENT_CENTS, 100));
 
   if (amountCents < minimumRequiredCents) {
     return c.json({ error: "Bid is below required amount", minimumRequiredCents }, 400);

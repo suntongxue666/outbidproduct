@@ -189,8 +189,8 @@ function App() {
   );
 
   useEffect(() => {
-    setBidDollars(formatDollarsForInput(minimumClaimCents));
-  }, [minimumClaimCents]);
+    if (!selectedClaimId) setBidDollars(formatDollarsForInput(minimumClaimCents));
+  }, [minimumClaimCents, selectedClaimId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -225,8 +225,7 @@ function App() {
       setPreview(null);
       return;
     }
-    setSelectedClaimId(null);
-    setClaimTargetRank(1);
+    if (!selectedClaimId) setClaimTargetRank(1);
     setPreview(fakePreview(parsed.platform, parsed.username, parsed.profileUrl));
     setNotice("Profile preview is ready. Free launch mode will publish it instantly after you click Outbid.");
   }
@@ -245,8 +244,7 @@ function App() {
         return;
       }
       paymentPreview = fakePreview(parsed.platform, parsed.username, parsed.profileUrl);
-      setSelectedClaimId(null);
-      setClaimTargetRank(1);
+      if (!selectedClaimId) setClaimTargetRank(1);
       setPreview(paymentPreview);
       setNotice("Profile preview is ready. Free launch mode will publish it instantly after you click Outbid.");
     }
@@ -423,7 +421,7 @@ function App() {
                 setClaimTargetRank(Math.max(1, index));
                 setProfileInput("");
                 setPreview(null);
-                setBidDollars(String(Math.ceil(nextBidToBeat(rankedProfiles, index) / 100)));
+                setBidDollars(formatDollarsForInput(nextBidToBeat(rankedProfiles, index)));
                 document.querySelector("#submit")?.scrollIntoView({ behavior: "smooth" });
               }} />
             ))}
@@ -1084,7 +1082,7 @@ function rankProfiles(profiles: Profile[]) {
 }
 
 function nextBidToBeat(profiles: Profile[], index: number) {
-  const target = profiles[Math.max(0, index - 1)] ?? profiles[index];
+  const target = profiles[index] ?? profiles[0];
   return target.totalBidCents + minIncrementCents;
 }
 
