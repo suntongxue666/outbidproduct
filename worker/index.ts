@@ -24,7 +24,7 @@ type Variables = {
   ownerId: string;
 };
 
-type Platform = "instagram" | "tiktok" | "x";
+type Platform = "instagram" | "tiktok" | "x" | "facebook" | "youtube" | "threads" | "reddit";
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -628,10 +628,7 @@ async function createUniqueOwnerId(db: D1Database) {
 
 function parseProfileInput(value: string): { platform: Platform; username: string; normalizedUsername: string; profileUrl: string } | null {
   const trimmed = value.trim();
-  if (trimmed.startsWith("@")) {
-    const username = normalizeUsername(trimmed.slice(1));
-    return username ? { platform: "x", username, normalizedUsername: username, profileUrl: `https://x.com/${username}` } : null;
-  }
+  if (trimmed.startsWith("@")) return null;
 
   try {
     const url = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
@@ -639,15 +636,38 @@ function parseProfileInput(value: string): { platform: Platform; username: strin
     const parts = url.pathname.split("/").filter(Boolean);
     if (host === "instagram.com" && parts[0]) {
       const username = normalizeUsername(parts[0]);
-      return { platform: "instagram", username, normalizedUsername: username, profileUrl: `https://www.instagram.com/${username}/` };
+      return username ? { platform: "instagram", username, normalizedUsername: username, profileUrl: `https://www.instagram.com/${username}/` } : null;
     }
     if (host === "tiktok.com" && parts[0]?.startsWith("@")) {
       const username = normalizeUsername(parts[0].slice(1));
-      return { platform: "tiktok", username, normalizedUsername: username, profileUrl: `https://www.tiktok.com/@${username}` };
+      return username ? { platform: "tiktok", username, normalizedUsername: username, profileUrl: `https://www.tiktok.com/@${username}` } : null;
     }
     if ((host === "x.com" || host === "twitter.com") && parts[0]) {
       const username = normalizeUsername(parts[0]);
-      return { platform: "x", username, normalizedUsername: username, profileUrl: `https://x.com/${username}` };
+      return username ? { platform: "x", username, normalizedUsername: username, profileUrl: `https://x.com/${username}` } : null;
+    }
+    if ((host === "facebook.com" || host === "fb.com") && parts[0]) {
+      const username = normalizeUsername(parts[0]);
+      if (!username || ["profile.php", "share", "story.php", "watch", "reel", "photo"].includes(username)) return null;
+      return { platform: "facebook", username, normalizedUsername: username, profileUrl: `https://www.facebook.com/${username}` };
+    }
+    if ((host === "youtube.com" || host === "m.youtube.com") && parts[0]) {
+      if (parts[0].startsWith("@")) {
+        const username = normalizeUsername(parts[0].slice(1));
+        return username ? { platform: "youtube", username, normalizedUsername: username, profileUrl: `https://www.youtube.com/@${username}` } : null;
+      }
+      if (["channel", "c", "user"].includes(parts[0]) && parts[1]) {
+        const username = normalizeUsername(parts[1]);
+        return username ? { platform: "youtube", username, normalizedUsername: username, profileUrl: `https://www.youtube.com/${parts[0]}/${username}` } : null;
+      }
+    }
+    if ((host === "threads.net" || host === "threads.com") && parts[0]) {
+      const username = normalizeUsername(parts[0].replace(/^@/, ""));
+      return username ? { platform: "threads", username, normalizedUsername: username, profileUrl: `https://www.threads.net/@${username}` } : null;
+    }
+    if (host === "reddit.com" && parts[0] && parts[1] && ["user", "u"].includes(parts[0])) {
+      const username = normalizeUsername(parts[1]);
+      return username ? { platform: "reddit", username, normalizedUsername: username, profileUrl: `https://www.reddit.com/user/${username}` } : null;
     }
   } catch {
     return null;

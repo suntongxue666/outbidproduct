@@ -1,6 +1,6 @@
 # OutbidSocial MVP
 
-Social-profile bidding leaderboard inspired by the public attention-market pattern on outbid.lol, adapted for Instagram, TikTok, and X accounts. The MVP prioritizes group-based exposure, strict bid accounting, anonymous ownership, and payment-ready architecture.
+Social-profile bidding leaderboard inspired by the public attention-market pattern on outbid.lol, adapted for Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, and Reddit accounts. The MVP prioritizes group-based exposure, strict bid accounting, anonymous ownership, and payment-ready architecture.
 
 ## What is implemented
 

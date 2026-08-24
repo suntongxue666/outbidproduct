@@ -30,7 +30,7 @@ CREATE TABLE social_profiles (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL REFERENCES owners(id),
   group_id TEXT NOT NULL REFERENCES bid_groups(id),
-  platform TEXT NOT NULL CHECK (platform IN ('instagram', 'tiktok', 'x')),
+  platform TEXT NOT NULL CHECK (platform IN ('instagram', 'tiktok', 'x', 'facebook', 'youtube', 'threads', 'reddit')),
   username TEXT NOT NULL,
   normalized_username TEXT NOT NULL,
   display_name TEXT,

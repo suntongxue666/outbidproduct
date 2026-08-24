@@ -20,7 +20,7 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import "./styles.css";
 
-type Platform = "instagram" | "tiktok" | "x";
+type Platform = "instagram" | "tiktok" | "x" | "facebook" | "youtube" | "threads" | "reddit";
 type GroupStatus = "warming" | "open" | "full";
 
 type Profile = {
@@ -215,7 +215,7 @@ function App() {
   function handlePreview() {
     const parsed = parseProfileInput(profileInput);
     if (!parsed) {
-      setNotice("请输入 Instagram、TikTok、X/Twitter 的主页链接或 @username。");
+      setNotice("Please enter a valid Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, or Reddit profile URL.");
       setPreview(null);
       return;
     }
@@ -236,7 +236,7 @@ function App() {
     if (!paymentPreview) {
       const parsed = parseProfileInput(profileInput);
       if (!parsed) {
-        setNotice("请输入 Instagram、TikTok、X/Twitter 的主页链接或 @username。");
+        setNotice("Please enter a valid Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, or Reddit profile URL.");
         return;
       }
       const existing = groups.flatMap((group) => group.profiles).find((profile) => profile.platform === parsed.platform && normalizeUsername(profile.username) === parsed.username);
@@ -351,7 +351,7 @@ function App() {
               setProfileInput(event.target.value);
               setSelectedClaimId(null);
               setClaimTargetRank(1);
-            }} placeholder="Your social URL or @handle" />
+            }} placeholder="Your social profile URL" />
           </div>
           <button className={`outbid-action ${profileInput.trim() ? "is-ready" : ""}`} onClick={handlePay}>
             <CircleDollarSign size={20} />
@@ -372,7 +372,7 @@ function App() {
               </div>
             </div>
           ) : (
-            <span>Already on the list? Enter the same URL or @handle and up your bid.</span>
+            <span>Already on the list? Enter the same profile URL and up your bid.</span>
           )}
         </div>
       </section>
@@ -468,7 +468,7 @@ function App() {
           <ShieldCheck size={24} />
         </div>
         <p className="about-copy">
-          OutbidSocial is a paid exposure board for Instagram, TikTok, and X accounts. Grouped leaderboards prevent a single global #1 from absorbing all attention, while random group exposure keeps newer paid accounts visible.
+          OutbidSocial is a paid exposure board for X, Instagram, TikTok, Facebook, YouTube, Threads, and Reddit accounts. Grouped leaderboards prevent a single global #1 from absorbing all attention, while random group exposure keeps newer paid accounts visible.
         </p>
       </section>
 
@@ -723,7 +723,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
         {
           title: "What You Can List",
           body: [
-            "You may submit one public Instagram, TikTok, or X profile URL or handle. Short links, private profiles, spam, impersonation, illegal content, adult content, and group chat or invite links are not allowed.",
+            "You may submit one public profile URL from Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, or Reddit. Bare @username entries, short links, private profiles, spam, impersonation, illegal content, adult content, and group chat or invite links are not allowed.",
             "The payer manages the listing, but payment does not prove ownership of the underlying social account. Verification status is reserved for future account ownership checks."
           ]
         },
@@ -789,7 +789,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
         {
           title: "User Responsibilities",
           body: [
-            "You are responsible for the profile URL or handle you submit. You may not submit spam, impersonation, adult content, illegal content, malware, misleading content, or private/inaccessible profiles.",
+            "You are responsible for the profile URL you submit. You may not submit spam, impersonation, adult content, illegal content, malware, misleading content, or private/inaccessible profiles.",
             "Payment gives you management rights for the listing in OutbidSocial, but it does not prove that you own the social media account."
           ]
         },
@@ -900,16 +900,14 @@ function Avatar({ profile }: { profile: Pick<Profile, "displayName" | "avatarUrl
 function PlatformIcon({ platform }: { platform: Platform }) {
   if (platform === "instagram") return <Instagram size={16} />;
   if (platform === "x") return <X size={16} />;
-  return <img className="tiktok-icon" src="https://assets.streamlinehq.com/image/private/w_100,h_100,ar_1/f_auto/v1/icons/5/tiktok-icon-uk3om6qh7xlx7ly8eaqwkm.png/tiktok-icon-mqgb2llqxfg0eoy50fgzhe.png?_a=DATAiZAAZAA0" alt="TikTok" />;
+  if (platform === "tiktok") return <img className="tiktok-icon" src="https://assets.streamlinehq.com/image/private/w_100,h_100,ar_1/f_auto/v1/icons/5/tiktok-icon-uk3om6qh7xlx7ly8eaqwkm.png/tiktok-icon-mqgb2llqxfg0eoy50fgzhe.png?_a=DATAiZAAZAA0" alt="TikTok" />;
+  return <span className={`platform-badge platform-${platform}`}>{platformShortLabel(platform)}</span>;
 }
 
 function parseProfileInput(value: string): { platform: Platform; username: string; profileUrl: string } | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("@")) {
-    const username = normalizeUsername(trimmed.slice(1));
-    return username ? { platform: "x", username, profileUrl: `https://x.com/${username}` } : null;
-  }
+  if (trimmed.startsWith("@")) return null;
 
   try {
     const url = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
@@ -917,15 +915,38 @@ function parseProfileInput(value: string): { platform: Platform; username: strin
     const parts = url.pathname.split("/").filter(Boolean);
     if (host === "instagram.com" && parts[0]) {
       const username = normalizeUsername(parts[0]);
-      return { platform: "instagram", username, profileUrl: `https://www.instagram.com/${username}/` };
+      return username ? { platform: "instagram", username, profileUrl: `https://www.instagram.com/${username}/` } : null;
     }
     if (host === "tiktok.com" && parts[0]?.startsWith("@")) {
       const username = normalizeUsername(parts[0].slice(1));
-      return { platform: "tiktok", username, profileUrl: `https://www.tiktok.com/@${username}` };
+      return username ? { platform: "tiktok", username, profileUrl: `https://www.tiktok.com/@${username}` } : null;
     }
     if ((host === "x.com" || host === "twitter.com") && parts[0]) {
       const username = normalizeUsername(parts[0]);
-      return { platform: "x", username, profileUrl: `https://x.com/${username}` };
+      return username ? { platform: "x", username, profileUrl: `https://x.com/${username}` } : null;
+    }
+    if ((host === "facebook.com" || host === "fb.com") && parts[0]) {
+      const username = normalizeUsername(parts[0]);
+      if (!username || ["profile.php", "share", "story.php", "watch", "reel", "photo"].includes(username)) return null;
+      return { platform: "facebook", username, profileUrl: `https://www.facebook.com/${username}` };
+    }
+    if ((host === "youtube.com" || host === "m.youtube.com") && parts[0]) {
+      if (parts[0].startsWith("@")) {
+        const username = normalizeUsername(parts[0].slice(1));
+        return username ? { platform: "youtube", username, profileUrl: `https://www.youtube.com/@${username}` } : null;
+      }
+      if (["channel", "c", "user"].includes(parts[0]) && parts[1]) {
+        const username = normalizeUsername(parts[1]);
+        return username ? { platform: "youtube", username, profileUrl: `https://www.youtube.com/${parts[0]}/${username}` } : null;
+      }
+    }
+    if ((host === "threads.net" || host === "threads.com") && parts[0]) {
+      const username = normalizeUsername(parts[0].replace(/^@/, ""));
+      return username ? { platform: "threads", username, profileUrl: `https://www.threads.net/@${username}` } : null;
+    }
+    if (host === "reddit.com" && parts[0] && parts[1] && ["user", "u"].includes(parts[0])) {
+      const username = normalizeUsername(parts[1]);
+      return username ? { platform: "reddit", username, profileUrl: `https://www.reddit.com/user/${username}` } : null;
     }
   } catch {
     return null;
@@ -1126,7 +1147,29 @@ function randomOnlineCount() {
 }
 
 function platformLabel(platform: Platform) {
-  return platform === "x" ? "X" : platform === "tiktok" ? "TikTok" : "Instagram";
+  const labels: Record<Platform, string> = {
+    x: "X",
+    instagram: "Instagram",
+    tiktok: "TikTok",
+    facebook: "Facebook",
+    youtube: "YouTube",
+    threads: "Threads",
+    reddit: "Reddit"
+  };
+  return labels[platform];
+}
+
+function platformShortLabel(platform: Platform) {
+  const labels: Record<Platform, string> = {
+    x: "X",
+    instagram: "IG",
+    tiktok: "TT",
+    facebook: "f",
+    youtube: "YT",
+    threads: "Th",
+    reddit: "R"
+  };
+  return labels[platform];
 }
 
 function groupLabel(group: number) {

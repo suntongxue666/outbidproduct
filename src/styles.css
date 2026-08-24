@@ -883,6 +883,41 @@ html[data-theme="dark"] .qr-tile {
   object-fit: contain;
 }
 
+.platform-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1rem;
+  height: 1rem;
+  border-radius: 4px;
+  padding: 0 0.18rem;
+  color: #ffffff;
+  background: #262320;
+  font-size: 0.58rem;
+  font-weight: 840;
+  line-height: 1;
+}
+
+.platform-facebook {
+  background: #1877f2;
+}
+
+.platform-youtube {
+  background: #ff0033;
+}
+
+.platform-threads {
+  background: #111111;
+}
+
+.platform-reddit {
+  background: #ff4500;
+}
+
+html[data-theme="dark"] .platform-threads {
+  color: #111111;
+  background: #f6f2ed;
+}
+
 .my-listings,
 .info-section {
   max-width: 68rem;
