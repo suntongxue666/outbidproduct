@@ -25,6 +25,11 @@ type Variables = {
 };
 
 type Platform = "instagram" | "tiktok" | "x" | "facebook" | "youtube" | "threads" | "reddit";
+type ProfileMetadata = {
+  displayName?: string | null;
+  bio?: string | null;
+  avatarUrl?: string | null;
+};
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -707,17 +712,169 @@ function parseProfileInput(value: string): { platform: Platform; username: strin
   return null;
 }
 
-async function fetchPublicProfile(parsed: { platform: Platform; username: string }) {
+async function fetchPublicProfile(parsed: { platform: Platform; username: string; profileUrl: string }) {
   const seed = Math.abs([...parsed.username].reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) | 0, 7));
+  const metadata = await fetchProfileMetadata(parsed);
   return {
-    displayName: parsed.username.replace(/[._-]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase()),
-    bio: `Public ${parsed.platform} profile. Live scraping adapter can fill this from approved host metadata.`,
-    avatarUrl: null,
+    displayName: metadata.displayName ?? displayNameFromUsername(parsed.username),
+    bio: metadata.bio ?? `Public ${parsed.platform} profile. Live scraping adapter can fill this from approved host metadata.`,
+    avatarUrl: metadata.avatarUrl,
     followersCount: 1200 + (seed % 900000),
     followingCount: 80 + (seed % 1200),
     postsCount: 12 + (seed % 5000),
     isVerified: seed % 5 === 0
   };
+}
+
+async function fetchProfileMetadata(parsed: { platform: Platform; username: string; profileUrl: string }): Promise<ProfileMetadata> {
+  if (parsed.platform === "tiktok") {
+    const oembed = await fetchTikTokOEmbed(parsed.profileUrl);
+    if (oembed.displayName || oembed.bio || oembed.avatarUrl) return oembed;
+  }
+  try {
+    const url = new URL(parsed.profileUrl);
+    if (url.protocol !== "https:" || !isAllowedProfileHost(parsed.platform, url.hostname)) return {};
+    const response = await fetch(url.toString(), {
+      headers: {
+        "Accept": "text/html,application/xhtml+xml",
+        "User-Agent": "OutbidSocialBot/1.0 (+https://outbidsocial.com)"
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!response.ok) return {};
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("text/html")) return {};
+    const html = (await response.text()).slice(0, 120000);
+    const title = firstNonEmpty(
+      metaContent(html, "property", "og:title"),
+      metaContent(html, "name", "twitter:title"),
+      titleContent(html)
+    );
+    const description = firstNonEmpty(
+      metaContent(html, "property", "og:description"),
+      metaContent(html, "name", "description"),
+      metaContent(html, "name", "twitter:description")
+    );
+    const image = firstNonEmpty(
+      metaContent(html, "property", "og:image"),
+      metaContent(html, "name", "twitter:image")
+    );
+    return {
+      displayName: cleanDisplayName(parsed.platform, parsed.username, title),
+      bio: cleanText(description, 220),
+      avatarUrl: sanitizeAvatarUrl(image ?? undefined)
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function fetchTikTokOEmbed(profileUrl: string): Promise<ProfileMetadata> {
+  try {
+    const url = `https://www.tiktok.com/oembed?url=${encodeURIComponent(profileUrl)}`;
+    const response = await fetch(url, {
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "OutbidSocialBot/1.0 (+https://outbidsocial.com)"
+      },
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!response.ok) return {};
+    const payload = await response.json<{
+      author_name?: string;
+      title?: string;
+      thumbnail_url?: string;
+    }>();
+    return {
+      displayName: cleanText(payload.author_name, 80),
+      bio: cleanText(payload.title, 220),
+      avatarUrl: sanitizeAvatarUrl(payload.thumbnail_url)
+    };
+  } catch {
+    return {};
+  }
+}
+
+function isAllowedProfileHost(platform: Platform, hostname: string) {
+  const host = hostname.replace(/^www\./, "").toLowerCase();
+  const allowed: Record<Platform, string[]> = {
+    instagram: ["instagram.com"],
+    tiktok: ["tiktok.com"],
+    x: ["x.com", "twitter.com"],
+    facebook: ["facebook.com", "fb.com"],
+    youtube: ["youtube.com", "m.youtube.com"],
+    threads: ["threads.net", "threads.com"],
+    reddit: ["reddit.com"]
+  };
+  return allowed[platform].includes(host);
+}
+
+function metaContent(html: string, attr: "property" | "name", key: string) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regexes = [
+    new RegExp(`<meta[^>]+${attr}=["']${escaped}["'][^>]+content=["']([^"']*)["'][^>]*>`, "i"),
+    new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+${attr}=["']${escaped}["'][^>]*>`, "i")
+  ];
+  for (const regex of regexes) {
+    const match = html.match(regex);
+    if (match?.[1]) return decodeHtml(match[1]);
+  }
+  return null;
+}
+
+function titleContent(html: string) {
+  const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  return match?.[1] ? decodeHtml(match[1]) : null;
+}
+
+function cleanDisplayName(platform: Platform, username: string, title: string | null) {
+  const cleaned = cleanText(title, 80);
+  if (!cleaned) return null;
+  const withoutPlatform = cleaned
+    .replace(/\s*\|\s*TikTok.*$/i, "")
+    .replace(/\s*•\s*Instagram.*$/i, "")
+    .replace(/\s*\|\s*Instagram.*$/i, "")
+    .replace(/\s*\/\s*X\s*$/i, "")
+    .replace(/\s*\|\s*Facebook.*$/i, "")
+    .replace(/\s*-\s*YouTube\s*$/i, "")
+    .replace(/\s*\|\s*Reddit.*$/i, "")
+    .trim();
+  const withoutHandle = withoutPlatform
+    .replace(new RegExp(`\\s*\\(@${escapeRegExp(username)}\\).*$`, "i"), "")
+    .replace(new RegExp(`\\s*@${escapeRegExp(username)}.*$`, "i"), "")
+    .trim();
+  const displayName = withoutHandle || withoutPlatform;
+  if (!displayName || displayName.toLowerCase() === username.toLowerCase()) return null;
+  return platform === "instagram" ? displayName.toUpperCase() : displayName;
+}
+
+function displayNameFromUsername(username: string) {
+  return username.replace(/[._-]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function firstNonEmpty(...values: Array<string | null | undefined>) {
+  return values.find((value) => value && value.trim())?.trim() ?? null;
+}
+
+function cleanText(value: string | null | undefined, maxLength: number) {
+  if (!value) return null;
+  const cleaned = value.replace(/\s+/g, " ").trim();
+  if (!cleaned) return null;
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 1).trim()}...` : cleaned;
+}
+
+function decodeHtml(value: string) {
+  return value
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function sanitizeAvatarUrl(value?: string) {
