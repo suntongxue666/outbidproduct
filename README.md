@@ -1,14 +1,14 @@
 # OutbidSocial MVP
 
-Social-profile bidding leaderboard inspired by the public attention-market pattern on outbid.lol, adapted for Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, and Reddit accounts. The MVP prioritizes group-based exposure, strict bid accounting, anonymous ownership, and payment-ready architecture.
+Social-profile bidding leaderboard inspired by the public attention-market pattern on outbid.lol, adapted for Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, and Reddit accounts. The MVP is currently in free launch mode and prioritizes group-based exposure, strict ranking accounting, anonymous ownership, and payment-ready architecture.
 
 ## What is implemented
 
 - React + Vite frontend with an Apple-like neutral visual style.
-- Core flow: profile input, profile preview, bid amount, Creem checkout, group assignment, ranking refresh, group switching, and "My listings".
+- Core flow: profile input, profile preview, displayed bid amount, instant free submission, group assignment, ranking refresh, group switching, and "My listings".
 - Cloudflare Workers API scaffold using Hono.
 - Cloudflare D1 schema for owners, sessions, bid groups, profiles, orders, payment events, recovery tokens, and analytics.
-- Payment-provider boundary for PayPal and Creem checkout adapters.
+- Payment-provider boundary for a temporary `free` provider plus PayPal and Creem checkout adapters for future reactivation.
 - Webhook handlers structured around signed verification, idempotent payment events, pending orders, and integer-cent updates.
 
 ## Local development
@@ -20,13 +20,13 @@ npm run dev
 
 Open http://127.0.0.1:5173/.
 
-For local payment testing, run the Worker as well:
+For local API testing, run the Worker as well:
 
 ```bash
 npm run worker:dev
 ```
 
-Vite proxies `/api/*` to `http://127.0.0.1:8787`, so the frontend can create real Creem checkout sessions locally when Wrangler has D1 and Creem test credentials configured.
+Vite proxies `/api/*` to `http://127.0.0.1:8787`, so the frontend can create real free-launch submissions locally when Wrangler has D1 configured.
 
 Build check:
 
@@ -64,23 +64,21 @@ Configure the Creem webhook endpoint as:
 https://your-domain.com/api/webhooks/creem
 ```
 
-## Payment notes
+## Free launch notes
 
-Creem is the primary payment provider. The Worker flow is:
+Creem review is paused, so `free` is the active submission provider. The Worker flow is:
 
 1. `POST /api/orders` creates a local `pending` order.
-2. Worker creates a Creem checkout with `product_id`, `units: 1`, `custom_price` in cents, `request_id = order_id`, and bid metadata.
-3. Provider redirects the browser, but redirects do not change rank.
-4. Signed webhook verifies the event.
-5. `payment_events` enforces idempotency.
-6. Paid orders increment `total_bid_cents` using integer cents and then update group/rank data.
+2. If `paymentProvider` is `free`, the Worker immediately marks the order paid through the shared ranking path.
+3. `payment_events` enforces idempotency.
+4. Completed free orders create a profile, store the displayed amount as integer cents, and update group/rank data.
 
-PayPal webhook verification is intentionally fail-closed until the live PayPal verification call is wired with the production credentials. Creem HMAC verification is wired against `CREEM_WEBHOOK_SECRET`.
+The same platform profile can only be submitted once. PayPal webhook verification is intentionally fail-closed until the live PayPal verification call is wired with the production credentials. Creem HMAC verification is wired against `CREEM_WEBHOOK_SECRET` for future payment reactivation.
 
 ## MVP next steps
 
 - Replace fake social-profile preview with platform-specific safe metadata fetchers.
 - Add Turnstile and rate limiting to preview, orders, recovery, clicks, and uploads.
-- Wire real PayPal checkout creation and PayPal webhook verification API as a fallback provider.
+- Re-enable Creem or wire real PayPal checkout creation after payment approval is ready.
 - Implement R2 avatar upload with MIME, size, and domain checks.
 - Add email recovery links with hashed, single-use tokens.

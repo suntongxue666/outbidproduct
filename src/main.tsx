@@ -171,7 +171,7 @@ function App() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
   const [claimTargetRank, setClaimTargetRank] = useState(1);
-  const [notice, setNotice] = useState("Creem checkout is the primary payment path. Rankings update only after a signed webhook confirms payment.");
+  const [notice, setNotice] = useState("Free launch mode is open. Submit a supported social profile URL and your listing will publish instantly.");
 
   const selectedGroup = groups.find((group) => group.number === activeGroup) ?? groups[0];
   const rankedProfiles = useMemo(() => rankProfiles(selectedGroup.profiles), [selectedGroup]);
@@ -220,15 +220,15 @@ function App() {
       return;
     }
     const existing = groups.flatMap((group) => group.profiles).find((profile) => profile.platform === parsed.platform && normalizeUsername(profile.username) === parsed.username);
-    if (existing && existing.ownerId !== currentOwnerId) {
-      setNotice("这个账号已经在榜上。MVP 中只有原付款人可以继续加价或修改头像。");
+    if (existing) {
+      setNotice("This profile is already listed. Please submit a different social profile URL.");
       setPreview(null);
       return;
     }
     setSelectedClaimId(null);
     setClaimTargetRank(1);
     setPreview(fakePreview(parsed.platform, parsed.username, parsed.profileUrl));
-    setNotice(existing ? "识别到你的既有条目，可以支付差额继续上升。" : "账号资料已生成预览。正式环境会由服务器安全抓取公开资料，并防止内网探测等风险。");
+    setNotice("Profile preview is ready. Free launch mode will publish it instantly after you click Outbid.");
   }
 
   async function handlePay() {
@@ -240,15 +240,15 @@ function App() {
         return;
       }
       const existing = groups.flatMap((group) => group.profiles).find((profile) => profile.platform === parsed.platform && normalizeUsername(profile.username) === parsed.username);
-      if (existing && existing.ownerId !== currentOwnerId) {
-        setNotice("这个账号已经在榜上。MVP 中只有原付款人可以继续加价或修改头像。");
+      if (existing) {
+        setNotice("This profile is already listed. Please submit a different social profile URL.");
         return;
       }
       paymentPreview = fakePreview(parsed.platform, parsed.username, parsed.profileUrl);
       setSelectedClaimId(null);
       setClaimTargetRank(1);
       setPreview(paymentPreview);
-      setNotice(existing ? "识别到你的既有条目，可以支付差额继续上升。" : "账号资料已生成预览。正式环境会由服务器安全抓取公开资料，并防止内网探测等风险。");
+      setNotice("Profile preview is ready. Free launch mode will publish it instantly after you click Outbid.");
     }
     const bidCents = Math.round(Number(bidDollars) * 100);
     if (!Number.isFinite(bidCents) || bidCents < minimumBidCents) {
@@ -264,20 +264,29 @@ function App() {
           input: paymentPreview.profileUrl,
           amountCents: bidCents,
           currency: "USD",
-          paymentProvider: "creem",
+          paymentProvider: "free",
           avatarUrl: avatarOverride || undefined
         })
       });
-      const payload = (await response.json()) as { checkoutUrl?: string; error?: string; minimumRequiredCents?: number };
-      if (!response.ok || !payload.checkoutUrl) {
+      const payload = (await response.json()) as { error?: string; minimumRequiredCents?: number; status?: string };
+      if (!response.ok || payload.status !== "paid") {
         if (payload.minimumRequiredCents) setBidDollars(formatDollarsForInput(payload.minimumRequiredCents));
-        setNotice(payload.error ?? "创建 Creem 支付订单失败，请稍后重试。");
+        setNotice(payload.error ?? "Free listing could not be published. Please try again.");
         return;
       }
-      window.location.assign(payload.checkoutUrl);
+      const remote = await fetchRemoteGroups(groups);
+      if (remote.length) {
+        setGroups((current) => mergeRemoteGroups(current, remote));
+      }
+      setProfileInput("");
+      setPreview(null);
+      setAvatarOverride("");
+      setSelectedClaimId(null);
+      setClaimTargetRank(1);
+      setNotice("Success. Your free listing is live on the leaderboard.");
       return;
     } catch {
-      setNotice("未连接 Worker API。请先运行 `npm run worker:dev`，再通过 Creem Test Mode 创建支付。");
+      setNotice("Worker API is unavailable. Please try again after the site connection recovers.");
       return;
     }
   }
@@ -326,6 +335,7 @@ function App() {
         <h1>
           Claim #{claimTargetRank} in GROUP {groupLabel(selectedGroup.number)} for
           <span className="amount-control">
+            <span className="free-badge amount-free-badge">Free</span>
             <button className="amount-step" onClick={() => setBidDollars(String(Math.max(1, Number(bidDollars || 0) - 1)))} aria-label="Decrease bid">-</button>
             <label className="amount-label" aria-label="Bid amount">
               <span>$</span>
@@ -341,7 +351,7 @@ function App() {
         </h1>
 
         <p className="hero-text">
-          New spots start at $1. Paying less than the #1 price still puts you on the board at whatever place that bid can take.
+          New spots start at $1. Choosing less than the #1 amount still puts you on the board at whatever place that amount can take.
         </p>
 
         <div className="claim-box">
@@ -354,6 +364,7 @@ function App() {
             }} placeholder="Your social profile URL" />
           </div>
           <button className={`outbid-action ${profileInput.trim() ? "is-ready" : ""}`} onClick={handlePay}>
+            <span className="free-badge action-free-badge">Free</span>
             <CircleDollarSign size={20} />
             Outbid
           </button>
@@ -446,15 +457,15 @@ function App() {
         <div className="rule-grid">
           <article>
             <strong>Automatic groups</strong>
-            <span>Accounts are assigned to A, B, C and onward automatically after payment. Submitters cannot choose or switch groups.</span>
+            <span>Accounts are assigned to A, B, C and onward automatically after submission. Submitters cannot choose or switch groups.</span>
           </article>
           <article>
             <strong>Bid order</strong>
-            <span>Each group ranks by total paid bid, then by who reached that amount first. Minimum new listing is $1; each step is $1.</span>
+            <span>Each group ranks by the displayed bid amount, then by who reached that amount first. Minimum new listing is $1; each step is $1.</span>
           </article>
           <article>
-            <strong>Payment truth</strong>
-            <span>Rank changes only after a signed PayPal or Creem webhook confirms payment. Redirect pages never update rankings.</span>
+            <strong>Free launch</strong>
+            <span>During free launch mode, Outbid publishes directly after server validation. Duplicate profile URLs are not accepted.</span>
           </article>
         </div>
       </section>
@@ -468,7 +479,7 @@ function App() {
           <ShieldCheck size={24} />
         </div>
         <p className="about-copy">
-          OutbidSocial is a paid exposure board for X, Instagram, TikTok, Facebook, YouTube, Threads, and Reddit accounts. Grouped leaderboards prevent a single global #1 from absorbing all attention, while random group exposure keeps newer paid accounts visible.
+          OutbidSocial is a free launch exposure board for X, Instagram, TikTok, Facebook, YouTube, Threads, and Reddit accounts. Grouped leaderboards prevent a single global #1 from absorbing all attention, while random group exposure keeps newer accounts visible.
         </p>
       </section>
 
@@ -483,7 +494,7 @@ function App() {
         {mine.length === 0 ? (
           <div className="empty-state">
             <Layers3 size={24} />
-            <span>Your paid accounts will appear here for avatar edits, rank checks, and top-ups.</span>
+            <span>Your submitted accounts will appear here for avatar edits and rank checks.</span>
           </div>
         ) : (
           <div className="mine-grid">
@@ -704,13 +715,13 @@ function getStaticPage(pathname: string): StaticPageContent | null {
     "/rules": {
       eyebrow: "Rules",
       title: "How OutbidSocial Works",
-      intro: "OutbidSocial is a public paid leaderboard for social profiles. Rank is earned by verified one-time payments, grouped automatically so attention is not captured by one global board.",
+      intro: "OutbidSocial is a public leaderboard for social profiles. During free launch mode, rank is earned by the displayed bid amount without checkout, grouped automatically so attention is not captured by one global board.",
       sections: [
         {
           title: "Ranking",
           body: [
-            "Each group ranks active listings by total paid bid, highest first. If two listings have the same total bid, the listing that reached that amount first keeps the higher rank.",
-            "A new listing must meet the current required bid shown on the page. The minimum payment is $1.00, and payments are stored as integer cents. The page may suggest the amount required to claim #1 in the current group."
+            "Each group ranks active listings by displayed bid amount, highest first. If two listings have the same amount, the listing that reached that amount first keeps the higher rank.",
+            "A new listing must meet the current required amount shown on the page. During free launch mode, the amount is still stored as integer cents for ranking continuity, but no checkout is required."
           ]
         },
         {
@@ -724,14 +735,14 @@ function getStaticPage(pathname: string): StaticPageContent | null {
           title: "What You Can List",
           body: [
             "You may submit one public profile URL from Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, or Reddit. Bare @username entries, short links, private profiles, spam, impersonation, illegal content, adult content, and group chat or invite links are not allowed.",
-            "The payer manages the listing, but payment does not prove ownership of the underlying social account. Verification status is reserved for future account ownership checks."
+            "The submitter manages the listing from the same browser session, but submission does not prove ownership of the underlying social account. Verification status is reserved for future account ownership checks."
           ]
         },
         {
-          title: "After Payment",
+          title: "Free Launch Mode",
           body: [
-            "Redirecting back from checkout does not update rank. A completed, signed Creem webhook is required before a listing is published or a top-up is counted.",
-            "Refunds, disputes, chargebacks, or fraud reviews may reduce or remove the effective bid and change rank. Duplicate webhook events are processed idempotently."
+            "While payment review is paused, clicking Outbid publishes a valid listing directly after server-side validation.",
+            "The same platform profile can only be submitted once. Future paid checkout support may reuse the displayed amount and ranking history."
           ]
         }
       ]
@@ -748,14 +759,14 @@ function getStaticPage(pathname: string): StaticPageContent | null {
           ]
         },
         {
-          title: "Payments",
+          title: "Free Launch",
           body: [
-            "Payments are one-time bids processed by Creem, with PayPal planned as a fallback. We do not sell subscriptions in the current product."
+            "OutbidSocial is currently open in free launch mode while payment processing is paused. We do not sell subscriptions in the current product."
           ]
         },
         {
           title: "Contact",
-          body: ["Questions, abuse reports, and payment support: tiktreeapp@gmail.com"]
+          body: ["Questions, abuse reports, and listing support: tiktreeapp@gmail.com"]
         }
       ]
     },
@@ -767,30 +778,30 @@ function getStaticPage(pathname: string): StaticPageContent | null {
         {
           title: "Service",
           body: [
-            "OutbidSocial provides a paid leaderboard for public social media profiles. Listings are ranked inside automatically assigned groups based on successful one-time payments.",
-            "We may modify, pause, remove, or refuse listings that violate these Terms, platform rules, payment rules, or applicable law."
+            "OutbidSocial provides a leaderboard for public social media profiles. During free launch mode, listings are ranked inside automatically assigned groups based on the displayed bid amount selected at submission.",
+            "We may modify, pause, remove, or refuse listings that violate these Terms, platform rules, anti-abuse rules, or applicable law."
           ]
         },
         {
-          title: "Payments Through Creem",
+          title: "Free Launch and Future Payments",
           body: [
-            "Payments are processed by third-party payment providers, currently Creem in test and production environments. By paying, you also agree to the applicable payment processor terms and policies.",
-            "Payments are one-time bids, not subscriptions. The payment amount is shown before checkout and is transmitted as an integer number of cents using custom pricing.",
-            "A checkout success page is not proof of payment. A listing is created, topped up, or reranked only after our server receives and verifies the signed payment webhook."
+            "Payment processing is currently paused, so valid submissions can be published without checkout.",
+            "The displayed amount is still stored as an integer number of cents for ranking continuity. If payments are re-enabled later, one-time checkout terms may be added before payment is accepted.",
+            "Submitting the same platform profile more than once is not allowed."
           ]
         },
         {
           title: "Refunds and Disputes",
           body: [
-            "Because bids purchase immediate digital placement, completed payments are generally non-refundable unless required by law or approved by us or the payment processor.",
-            "Refunds, disputes, chargebacks, fraud reviews, or payment reversals may reduce the effective bid, remove a listing, or change ranking."
+            "No payment is collected during free launch mode, so refunds do not apply to free submissions.",
+            "If payment processing is re-enabled later, refund, dispute, chargeback, fraud review, and payment reversal terms may reduce the effective bid, remove a listing, or change ranking."
           ]
         },
         {
           title: "User Responsibilities",
           body: [
             "You are responsible for the profile URL you submit. You may not submit spam, impersonation, adult content, illegal content, malware, misleading content, or private/inaccessible profiles.",
-            "Payment gives you management rights for the listing in OutbidSocial, but it does not prove that you own the social media account."
+            "Submitting a URL gives you management rights for the listing in OutbidSocial from the same browser session, but it does not prove that you own the social media account."
           ]
         },
         {
@@ -816,28 +827,28 @@ function getStaticPage(pathname: string): StaticPageContent | null {
           body: [
             "We create an anonymous owner ID and session cookie so you can manage listings from the same browser. The owner ID is an eight-digit numeric identifier beginning with 10.",
             "When you submit a profile, we store the platform, username, normalized URL, public profile metadata, avatar choices, group assignment, bid totals, and listing status.",
-            "For payments, Creem or other payment processors collect and process payment details. We do not store full card numbers or bank account information. We store order IDs, checkout IDs, payment status, payer email when provided, webhook event IDs, amounts, refunds, and dispute status."
+            "During free launch mode, we do not collect payment details. If payment processing is re-enabled later, third-party payment processors may collect payment details, and we may store order IDs, checkout IDs, payment status, payer email when provided, webhook event IDs, amounts, refunds, and dispute status."
           ]
         },
         {
           title: "How We Use Information",
           body: [
-            "We use information to preview profiles, create orders, verify payment webhooks, update rankings, prevent duplicate ownership claims, manage refunds or disputes, and improve the service.",
+            "We use information to preview profiles, create listings, update rankings, prevent duplicate submissions, measure activity, and improve the service.",
             "We may record impressions and clicks to measure listing performance and detect abuse."
           ]
         },
         {
           title: "Sharing",
           body: [
-            "We do not sell personal information. We share data only with service providers needed to operate the product, including payment processors such as Creem, hosting providers such as Cloudflare, or when required by law.",
+            "We do not sell personal information. We share data only with service providers needed to operate the product, including hosting providers such as Cloudflare, future payment processors if payments are re-enabled, or when required by law.",
             "Listings are public. Public profile information, rank, group, and bid amount may be visible to visitors."
           ]
         },
         {
           title: "Security and Retention",
           body: [
-            "We use reasonable technical measures such as secure cookies, hashed session tokens, webhook signature verification, and database access controls.",
-            "We retain order and payment event records for audit, fraud prevention, accounting, and legal compliance."
+            "We use reasonable technical measures such as secure cookies, hashed session tokens, server-side validation, and database access controls.",
+            "We retain listing, order, and event records for audit, fraud prevention, abuse handling, accounting where applicable, and legal compliance."
           ]
         },
         {

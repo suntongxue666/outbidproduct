@@ -251,6 +251,7 @@ h1 span {
 }
 
 .amount-control {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.38rem;
@@ -323,6 +324,7 @@ html[data-theme="dark"] .amount-step {
 }
 
 .outbid-action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -346,6 +348,42 @@ html[data-theme="dark"] .amount-step {
 .outbid-action.is-ready {
   background: #f05f3e;
   box-shadow: 0 10px 24px rgba(240, 95, 62, 0.24);
+}
+
+.free-badge {
+  position: absolute;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.3rem;
+  height: 1.08rem;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 999px;
+  padding: 0 0.42rem;
+  color: #ffffff;
+  background: #111111;
+  box-shadow: 0 7px 18px rgba(17, 17, 17, 0.16);
+  font-size: 0.66rem;
+  font-weight: 830;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.amount-free-badge {
+  top: -1.02rem;
+  right: -0.62rem;
+}
+
+.action-free-badge {
+  top: -0.52rem;
+  right: -0.36rem;
+  background: #111111;
+}
+
+html[data-theme="dark"] .free-badge {
+  color: #111111;
+  background: #f6f2ed;
+  border-color: rgba(17, 17, 17, 0.1);
 }
 
 .outbid-action:hover,

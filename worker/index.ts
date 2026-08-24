@@ -60,8 +60,8 @@ app.post("/api/profile/preview", async (c) => {
     .bind(parsed.platform, parsed.normalizedUsername)
     .first();
 
-  if (existing && existing.owner_id !== c.get("ownerId")) {
-    return c.json({ error: "Profile is already listed by another payer" }, 409);
+  if (existing) {
+    return c.json({ error: "This profile is already listed" }, 409);
   }
 
   const fetched = await fetchPublicProfile(parsed);
@@ -70,14 +70,14 @@ app.post("/api/profile/preview", async (c) => {
     username: parsed.username,
     normalizedUsername: parsed.normalizedUsername,
     profileUrl: parsed.profileUrl,
-    displayName: existing?.display_name ?? fetched.displayName,
-    bio: existing?.bio ?? fetched.bio,
-    avatarUrl: existing?.avatar_url ?? fetched.avatarUrl,
-    followersCount: existing?.followers_count ?? fetched.followersCount,
-    followingCount: existing?.following_count ?? fetched.followingCount,
-    postsCount: existing?.posts_count ?? fetched.postsCount,
-    isVerified: Boolean(existing?.is_verified ?? fetched.isVerified),
-    existingProfileId: existing?.id ?? null
+    displayName: fetched.displayName,
+    bio: fetched.bio,
+    avatarUrl: fetched.avatarUrl,
+    followersCount: fetched.followersCount,
+    followingCount: fetched.followingCount,
+    postsCount: fetched.postsCount,
+    isVerified: Boolean(fetched.isVerified),
+    existingProfileId: null
   });
 });
 
@@ -147,7 +147,7 @@ app.post("/api/orders", async (c) => {
     input: string;
     amountCents: number;
     currency?: string;
-    paymentProvider?: "paypal" | "creem";
+    paymentProvider?: "paypal" | "creem" | "free";
     avatarUrl?: string;
   }>();
   const parsed = parseProfileInput(body.input);
@@ -163,6 +163,10 @@ app.post("/api/orders", async (c) => {
     .bind(parsed.platform, parsed.normalizedUsername)
     .first<{ id: string; owner_id: string; group_id: string }>();
 
+  const provider = body.paymentProvider ?? "creem";
+  if (existing && provider === "free") {
+    return c.json({ error: "This profile is already listed" }, 409);
+  }
   if (existing && existing.owner_id !== ownerId) {
     return c.json({ error: "Profile is already listed by another payer" }, 409);
   }
@@ -171,7 +175,6 @@ app.post("/api/orders", async (c) => {
   }
 
   const orderId = crypto.randomUUID();
-  const provider = body.paymentProvider ?? "creem";
   const draft = {
     ...parsed,
     ...(await fetchPublicProfile(parsed)),
@@ -206,6 +209,31 @@ app.post("/api/orders", async (c) => {
       JSON.stringify(draft)
     )
     .run();
+
+  if (provider === "free") {
+    try {
+      await applyPaidOrder(c.env.DB, {
+        provider: "free",
+        eventId: `free:${orderId}`,
+        orderId,
+        providerPaymentId: `free_${orderId}`,
+        payerEmail: null,
+        ...runtimeGroupConfig(c.env)
+      });
+    } catch (error) {
+      await c.env.DB.prepare("UPDATE orders SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(orderId).run();
+      if (error instanceof Error && error.message.toLowerCase().includes("unique")) {
+        return c.json({ error: "This profile is already listed" }, 409);
+      }
+      throw error;
+    }
+    return c.json({
+      orderId,
+      provider,
+      status: "paid",
+      minimumRequiredCents
+    });
+  }
 
   if (provider === "creem") {
     try {
