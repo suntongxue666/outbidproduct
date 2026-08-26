@@ -361,7 +361,7 @@ function App() {
               onVisit={() => recordProductClick(listing)}
               onUpgrade={() => {
                 setDraft((current) => ({ ...current, url: listing.url }));
-                setClaimTargetRank(listing.rank);
+                setClaimTargetRank(1);
                 setClaimAmountCents(listing.paidAmountCents + minIncrementCents);
                 setSelectedListingId(listing.id);
                 document.querySelector("#submit")?.scrollIntoView({ behavior: "smooth" });
@@ -481,7 +481,7 @@ function ProductRow({ listing, isSelected, onVisit, onUpgrade }: { listing: Prod
         </div>
       </a>
       <div className="placement-stack">
-        <strong className="listing-price">$1</strong>
+        <strong className="listing-price">{formatMoney(listing.paidAmountCents)}</strong>
         <button className="claim-tile" onClick={onUpgrade} aria-label={`Upgrade ${listing.productName}`}>
           <Sparkles size={20} />
           <span>Claim</span>
@@ -764,9 +764,9 @@ function createSeedWeeks(): ProductWeek[] {
       endsAt: current.endsAt.toISOString(),
       status: "open",
       listings: [
-        seedListing("p1", "BoltKit", "https://boltkit.dev", "Composable auth, billing, and onboarding primitives for early-stage SaaS teams.", "Developer Tool", "Developer Tools", "featured", 7900, current.startsAt, 1),
-        seedListing("p2", "PromptLayer Studio", "https://promptlayer.com", "A collaborative workspace for testing, versioning, and reviewing AI prompts before release.", "AI Tool", "AI", "featured", 7900, current.startsAt, 2),
-        seedListing("p3", "Shipboard", "https://shipboard.app", "A launch calendar and changelog hub for small product teams shipping in public.", "SaaS", "Productivity", "standard", 1900, current.startsAt, 3)
+        seedListing("p1", "BoltKit", "https://boltkit.dev", "Composable auth, billing, and onboarding primitives for early-stage SaaS teams.", "Developer Tool", "Developer Tools", "featured", 100, current.startsAt, 1),
+        seedListing("p2", "PromptLayer Studio", "https://promptlayer.com", "A collaborative workspace for testing, versioning, and reviewing AI prompts before release.", "AI Tool", "AI", "featured", 100, current.startsAt, 2),
+        seedListing("p3", "Shipboard", "https://shipboard.app", "A launch calendar and changelog hub for small product teams shipping in public.", "SaaS", "Productivity", "standard", 100, current.startsAt, 3)
       ]
     },
     {
@@ -777,8 +777,8 @@ function createSeedWeeks(): ProductWeek[] {
       endsAt: previousEnd.toISOString(),
       status: "archived",
       listings: [
-        seedListing("p4", "Docsight", "https://docsight.dev", "Search analytics for developer documentation teams.", "Web App", "Developer Tools", "featured", 7900, previousStart, 1),
-        seedListing("p5", "TinyCRM", "https://tinycrm.example", "A focused CRM for solo consultants and boutique agencies.", "SaaS", "Productivity", "standard", 1900, previousStart, 2)
+        seedListing("p4", "Docsight", "https://docsight.dev", "Search analytics for developer documentation teams.", "Web App", "Developer Tools", "featured", 100, previousStart, 1),
+        seedListing("p5", "TinyCRM", "https://tinycrm.example", "A focused CRM for solo consultants and boutique agencies.", "SaaS", "Productivity", "standard", 100, previousStart, 2)
       ]
     }
   ];

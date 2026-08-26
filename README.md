@@ -109,6 +109,12 @@ Creem webhook endpoint:
 https://outbidproduct.lol/api/webhooks/creem
 ```
 
+Creem Test Mode product copy:
+
+```text
+docs/creem-test-products.md
+```
+
 ## Payment Flow
 
 1. User submits a product or app URL and a weekly placement amount.
