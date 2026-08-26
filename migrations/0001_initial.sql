@@ -15,95 +15,94 @@ CREATE TABLE sessions (
   last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE bid_groups (
+CREATE TABLE weeks (
   id TEXT PRIMARY KEY,
-  group_number INTEGER NOT NULL UNIQUE,
-  status TEXT NOT NULL CHECK (status IN ('warming', 'open', 'full', 'archived')),
-  member_count INTEGER NOT NULL DEFAULT 0,
-  max_members INTEGER NOT NULL DEFAULT 100,
-  visible_min_members INTEGER NOT NULL DEFAULT 10,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE social_profiles (
-  id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL REFERENCES owners(id),
-  group_id TEXT NOT NULL REFERENCES bid_groups(id),
-  platform TEXT NOT NULL CHECK (platform IN ('instagram', 'tiktok', 'x', 'facebook', 'youtube', 'threads', 'reddit')),
-  username TEXT NOT NULL,
-  normalized_username TEXT NOT NULL,
-  display_name TEXT,
-  bio TEXT,
-  profile_url TEXT NOT NULL,
-  avatar_url TEXT,
-  avatar_r2_key TEXT,
-  fallback_avatar_bg TEXT NOT NULL,
-  fallback_avatar_emoji TEXT NOT NULL,
-  followers_count INTEGER,
-  following_count INTEGER,
-  posts_count INTEGER,
-  is_verified INTEGER NOT NULL DEFAULT 0,
-  verification_status TEXT NOT NULL DEFAULT 'unverified',
-  total_bid_cents INTEGER NOT NULL DEFAULT 0,
-  bid_reached_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'refunded', 'disputed')),
+  slug TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open', 'closed', 'archived')),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(platform, normalized_username)
+  UNIQUE(starts_at, ends_at)
 );
 
-CREATE TABLE orders (
+CREATE TABLE products (
   id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL REFERENCES owners(id),
-  profile_id TEXT REFERENCES social_profiles(id),
-  group_id TEXT REFERENCES bid_groups(id),
-  platform TEXT NOT NULL,
-  username TEXT NOT NULL,
-  order_type TEXT NOT NULL CHECK (order_type IN ('initial', 'top_up')),
-  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
-  currency TEXT NOT NULL DEFAULT 'USD',
-  status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'failed', 'expired', 'refunded', 'disputed')),
-  payment_provider TEXT NOT NULL,
-  provider_checkout_id TEXT,
-  provider_payment_id TEXT,
-  payer_email TEXT,
-  profile_draft_json TEXT,
-  paid_at TEXT,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  url TEXT NOT NULL,
+  normalized_url TEXT NOT NULL UNIQUE,
+  short_description TEXT NOT NULL,
+  full_description TEXT,
+  logo_url TEXT,
+  logo_r2_key TEXT,
+  screenshots_json TEXT NOT NULL DEFAULT '[]',
+  product_type TEXT NOT NULL CHECK (product_type IN ('Website', 'Web App', 'Mobile App', 'AI Tool', 'SaaS', 'Developer Tool')),
+  category TEXT NOT NULL,
+  platforms_json TEXT NOT NULL DEFAULT '[]',
+  pricing_model TEXT,
+  maker_name TEXT NOT NULL,
+  maker_x_handle TEXT,
+  contact_email TEXT NOT NULL,
+  launch_date TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE payment_events (
+CREATE TABLE listings (
   id TEXT PRIMARY KEY,
-  provider TEXT NOT NULL,
-  provider_event_id TEXT NOT NULL,
-  order_id TEXT REFERENCES orders(id),
-  event_type TEXT NOT NULL,
-  processed_at TEXT,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  week_id TEXT NOT NULL REFERENCES weeks(id),
+  owner_id TEXT NOT NULL REFERENCES owners(id),
+  placement_type TEXT NOT NULL CHECK (placement_type IN ('standard', 'featured')),
+  paid_amount INTEGER NOT NULL CHECK (paid_amount > 0),
+  currency TEXT NOT NULL DEFAULT 'USD',
+  rank INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'expired', 'failed', 'refunded', 'disputed')),
+  starts_at TEXT,
+  expires_at TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(provider, provider_event_id)
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(product_id, week_id, placement_type)
 );
 
-CREATE TABLE recovery_tokens (
+CREATE TABLE payments (
   id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL REFERENCES owners(id),
-  token_hash TEXT NOT NULL UNIQUE,
-  expires_at TEXT NOT NULL,
-  used_at TEXT,
+  listing_id TEXT NOT NULL REFERENCES listings(id),
+  provider TEXT NOT NULL,
+  provider_order_id TEXT,
+  provider_customer_id TEXT,
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  currency TEXT NOT NULL DEFAULT 'USD',
+  status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'failed', 'refunded', 'disputed')),
+  paid_at TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(provider, provider_order_id)
+);
+
+CREATE TABLE webhook_events (
+  id TEXT PRIMARY KEY,
+  provider_event_id TEXT NOT NULL UNIQUE,
+  event_type TEXT NOT NULL,
+  processed_at TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE analytics_events (
   id TEXT PRIMARY KEY,
-  profile_id TEXT REFERENCES social_profiles(id),
-  group_id TEXT REFERENCES bid_groups(id),
+  listing_id TEXT REFERENCES listings(id),
+  product_id TEXT REFERENCES products(id),
+  week_id TEXT REFERENCES weeks(id),
   event_type TEXT NOT NULL CHECK (event_type IN ('impression', 'click')),
   visitor_hash TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX idx_social_profiles_rank ON social_profiles(group_id, status, total_bid_cents DESC, bid_reached_at ASC, id ASC);
-CREATE INDEX idx_social_profiles_owner ON social_profiles(owner_id, created_at DESC);
-CREATE INDEX idx_orders_owner ON orders(owner_id, created_at DESC);
-CREATE INDEX idx_orders_status ON orders(status, created_at DESC);
+CREATE INDEX idx_weeks_status_starts ON weeks(status, starts_at DESC);
+CREATE INDEX idx_products_category ON products(category, created_at DESC);
+CREATE INDEX idx_listings_week_rank ON listings(week_id, status, rank ASC, placement_type DESC, paid_amount DESC, created_at ASC);
+CREATE INDEX idx_listings_owner ON listings(owner_id, created_at DESC);
+CREATE INDEX idx_payments_listing ON payments(listing_id, status);
+CREATE INDEX idx_analytics_listing ON analytics_events(listing_id, event_type, created_at DESC);

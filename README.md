@@ -1,32 +1,37 @@
-# OutbidSocial MVP
+# OutbidProduct
 
-Social-profile bidding leaderboard inspired by the public attention-market pattern on outbid.lol, adapted for Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, and Reddit accounts. The MVP is currently in free launch mode and prioritizes group-based exposure, strict ranking accounting, anonymous ownership, and payment-ready architecture.
+OutbidProduct is a weekly internet product directory for companies, teams, creators, and individuals with a public website, product page, app store page, service, or online business.
 
-## What is implemented
+Payments cover product listing and placement only. We do not guarantee clicks, traffic, downloads, sales, or conversions.
 
-- React + Vite frontend with an Apple-like neutral visual style.
-- Core flow: profile input, profile preview, displayed bid amount, instant free submission, group assignment, ranking refresh, group switching, and "My listings".
-- Cloudflare Workers API scaffold using Hono.
-- Cloudflare D1 schema for owners, sessions, bid groups, profiles, orders, payment events, recovery tokens, and analytics.
-- Payment-provider boundary for a temporary `free` provider plus PayPal and Creem checkout adapters for future reactivation.
-- Webhook handlers structured around signed verification, idempotent payment events, pending orders, and integer-cent updates.
+## What Is Implemented
 
-## Local development
+- React + Vite frontend for weekly product discovery and submission.
+- Week-based directory model: each week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC, with ended weeks retained as historical archives.
+- URL-only product submission. The Worker fetches website title, description, and favicon; App Store and Google Play URLs use the app icon, app name, and subtitle/description when available.
+- Fixed placement plans: Standard Listing and Featured Listing.
+- Ranking order: placement type, paid amount, then successful payment time.
+- Cloudflare Worker API using Hono.
+- Independent D1 schema for `weeks`, `products`, `listings`, `payments`, `webhook_events`, sessions, owners, and analytics.
+- Creem checkout creation with listing/payment/week metadata.
+- Signed Creem webhook path with idempotent `webhook_events` processing.
+- Cron handler to open the current week, archive ended weeks, expire listings, and recalculate current ranks.
+- Public Rules, About, Terms of Service, Privacy Policy, and Refund Policy pages. Legacy Pricing and FAQ URLs remain available with rule-oriented content.
+
+## Local Development
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:5173/.
+Open `http://127.0.0.1:5173/`.
 
-For local API testing, run the Worker as well:
+For local Worker/API testing:
 
 ```bash
 npm run worker:dev
 ```
-
-Vite proxies `/api/*` to `http://127.0.0.1:8787`, so the frontend can create real free-launch submissions locally when Wrangler has D1 configured.
 
 Build check:
 
@@ -34,51 +39,95 @@ Build check:
 npm run build
 ```
 
-## Cloudflare setup
+## Cloudflare Setup
 
-1. Create a D1 database and replace `database_id` in `wrangler.toml`.
-2. Apply `migrations/0001_initial.sql`.
-3. Create the R2 bucket named in `wrangler.toml` if avatar uploads are enabled.
-4. Set production secrets:
+Create completely separate production resources for OutbidProduct. Do not reuse the previous project's production databases, Worker names, payment products, webhook URLs, or storage.
+
+Recommended launch setup uses only one Worker plus one D1 database:
 
 ```bash
-wrangler secret put PAYPAL_CLIENT_ID
-wrangler secret put PAYPAL_CLIENT_SECRET
-wrangler secret put PAYPAL_WEBHOOK_ID
+npx wrangler login
+npx wrangler d1 create outbidproduct
+```
+
+Copy the returned `database_id` into `wrangler.toml`, then apply the schema:
+
+```bash
+npx wrangler d1 migrations apply outbidproduct --remote
+npm run build
+npx wrangler deploy
+```
+
+1. Create a new Worker project named `outbidproduct`.
+2. Create a new D1 database named `outbidproduct`.
+3. Replace `database_id` in `wrangler.toml`.
+4. Apply `migrations/0001_initial.sql`.
+5. Deploy the Worker with static assets from `dist`.
+6. Configure the custom domain `outbidproduct.lol`.
+7. Keep the Cron triggers in `wrangler.toml` enabled.
+
+Low-resource strategy for the free plan:
+
+- Use one Worker and one D1 database for the launch version.
+- Do not create R2 until product logos or screenshots need to be uploaded by users. Current URL submission stores remote favicon/app icon URLs.
+- Do not create KV until there is a measured need for edge caching beyond normal HTTP caching.
+- Keep sessions in D1 for now to avoid a separate storage product.
+- Keep Cron limited to weekly open/close plus the daily safety pass already configured.
+
+Required secrets:
+
+```bash
 wrangler secret put CREEM_API_KEY
 wrangler secret put CREEM_WEBHOOK_SECRET
+wrangler secret put SESSION_SECRET
+wrangler secret put TURNSTILE_SITE_KEY
+wrangler secret put TURNSTILE_SECRET_KEY
+wrangler secret put EMAIL_API_KEY
+wrangler secret put GOOGLE_CLIENT_ID
+wrangler secret put GOOGLE_CLIENT_SECRET
+wrangler secret put GOOGLE_REDIRECT_URI
 ```
 
-Set these non-secret vars in `wrangler.toml`:
+Required non-secret vars in `wrangler.toml`:
 
 ```toml
-CREEM_API_BASE = "https://test-api.creem.io"
-CREEM_PRODUCT_ID = "prod_VIAZqvcMTdVUBm4hUvX13"
+APP_NAME = "OutbidProduct"
+APP_URL = "https://outbidproduct.lol"
+PUBLIC_SITE_URL = "https://outbidproduct.lol"
+CREEM_API_BASE = "https://api.creem.io"
+CREEM_PRODUCT_ID_STANDARD = "..."
+CREEM_PRODUCT_ID_FEATURED = "..."
+CREEM_SUCCESS_URL = "https://outbidproduct.lol/payment/success"
+CREEM_CANCEL_URL = "https://outbidproduct.lol/payment/cancel"
+EMAIL_FROM = "OutbidProduct <support@outbidproduct.lol>"
+SUPPORT_EMAIL = "support@outbidproduct.lol"
 ```
 
-Use `https://api.creem.io` and the production product id when going live.
-
-Configure the Creem webhook endpoint as:
+Creem webhook endpoint:
 
 ```text
-https://your-domain.com/api/webhooks/creem
+https://outbidproduct.lol/api/webhooks/creem
 ```
 
-## Free launch notes
+## Payment Flow
 
-Creem review is paused, so `free` is the active submission provider. The Worker flow is:
+1. User submits a product or app URL and a weekly placement amount.
+2. Worker fetches metadata, then creates or reuses the product record.
+3. Worker creates a pending listing for the selected week and placement type.
+4. Worker creates a pending payment and Creem Checkout.
+5. Creem sends a signed `checkout.completed` webhook.
+6. Worker validates the signature.
+7. Worker inserts the provider event into `webhook_events` with a unique constraint.
+8. Worker activates the listing, sets the expiry to the current week end, recalculates ranks, and marks the payment paid.
+9. The payment success page only polls status. It is not a source of truth for listing rights.
 
-1. `POST /api/orders` creates a local `pending` order.
-2. If `paymentProvider` is `free`, the Worker immediately marks the order paid through the shared ranking path.
-3. `payment_events` enforces idempotency.
-4. Completed free orders create a profile, store the displayed amount as integer cents, and update group/rank data.
+## Acceptance Checklist
 
-The same platform profile can only be submitted once. PayPal webhook verification is intentionally fail-closed until the live PayPal verification call is wired with the production credentials. Creem HMAC verification is wired against `CREEM_WEBHOOK_SECRET` for future payment reactivation.
-
-## MVP next steps
-
-- Replace fake social-profile preview with platform-specific safe metadata fetchers.
-- Add Turnstile and rate limiting to preview, orders, recovery, clicks, and uploads.
-- Re-enable Creem or wire real PayPal checkout creation after payment approval is ready.
-- Implement R2 avatar upload with MIME, size, and domain checks.
-- Add email recovery links with hashed, single-use tokens.
+- No production resource is shared with the previous project.
+- Rules and checkout clearly show price, weekly period, placement rights, and week end.
+- Standard and Featured plans deliver explicit listing rights.
+- Current week is labeled `Week01`; historical weeks remain accessible.
+- Duplicate Creem webhook events do not create duplicate rights.
+- The same product cannot create the same placement type twice in the same week.
+- Public pages exist for Rules, About, Terms, Privacy, and Refund Policy.
+- Site copy avoids promises of clicks, traffic, downloads, sales, or conversions.

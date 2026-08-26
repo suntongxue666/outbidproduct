@@ -1,11 +1,11 @@
-name = "outbidsocial"
+name = "outbidproduct"
 main = "worker/index.ts"
-compatibility_date = "2026-08-23"
+compatibility_date = "2026-08-26"
 workers_dev = true
 
 routes = [
-  { pattern = "outbidsocial.com", custom_domain = true },
-  { pattern = "www.outbidsocial.com", custom_domain = true }
+  { pattern = "outbidproduct.lol", custom_domain = true },
+  { pattern = "www.outbidproduct.lol", custom_domain = true }
 ]
 
 [assets]
@@ -16,19 +16,20 @@ run_worker_first = ["/api/*"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "outbid-social"
-database_id = "3992f197-0e6c-4355-b6f7-bd75095d36f7"
+database_name = "outbidproduct"
+database_id = "REPLACE_WITH_OUTBIDPRODUCT_D1_DATABASE_ID"
 
-[[r2_buckets]]
-binding = "AVATARS"
-bucket_name = "outbid-social-avatars"
+[triggers]
+crons = ["5 0 * * 3", "10 0 * * *"]
 
 [vars]
-APP_URL = "https://outbidsocial.com"
-MIN_BID_CENTS = "100"
-MIN_INCREMENT_CENTS = "100"
-MAX_GROUP_SIZE = "100"
-OPEN_NEXT_GROUP_AT = "70"
-MIN_VISIBLE_GROUP_SIZE = "10"
+APP_NAME = "OutbidProduct"
+APP_URL = "https://outbidproduct.lol"
+PUBLIC_SITE_URL = "https://outbidproduct.lol"
 CREEM_API_BASE = "https://api.creem.io"
-CREEM_PRODUCT_ID = "prod_6LZxSPAnRnqW16zzDMQ1To"
+CREEM_PRODUCT_ID_STANDARD = "REPLACE_WITH_CREEM_STANDARD_PRODUCT_ID"
+CREEM_PRODUCT_ID_FEATURED = "REPLACE_WITH_CREEM_FEATURED_PRODUCT_ID"
+CREEM_SUCCESS_URL = "https://outbidproduct.lol/payment/success"
+CREEM_CANCEL_URL = "https://outbidproduct.lol/payment/cancel"
+EMAIL_FROM = "OutbidProduct <support@outbidproduct.lol>"
+SUPPORT_EMAIL = "support@outbidproduct.lol"

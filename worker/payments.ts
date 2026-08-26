@@ -86,6 +86,7 @@ export class CreemAdapter implements PaymentAdapter {
         units: 1,
         custom_price: input.amountCents,
         success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
         metadata: {
           order_id: input.orderId,
           currency: input.currency,

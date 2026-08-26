@@ -4,44 +4,96 @@ import { CreemAdapter } from "./payments";
 
 type Bindings = {
   DB: D1Database;
-  AVATARS: R2Bucket;
+  APP_NAME?: string;
   APP_URL: string;
-  MIN_BID_CENTS: string;
-  MIN_INCREMENT_CENTS: string;
-  MAX_GROUP_SIZE: string;
-  OPEN_NEXT_GROUP_AT: string;
-  MIN_VISIBLE_GROUP_SIZE: string;
-  PAYPAL_CLIENT_ID?: string;
-  PAYPAL_CLIENT_SECRET?: string;
-  PAYPAL_WEBHOOK_ID?: string;
+  PUBLIC_SITE_URL?: string;
   CREEM_API_KEY?: string;
   CREEM_API_BASE?: string;
-  CREEM_PRODUCT_ID?: string;
   CREEM_WEBHOOK_SECRET?: string;
+  CREEM_PRODUCT_ID_STANDARD?: string;
+  CREEM_PRODUCT_ID_FEATURED?: string;
+  CREEM_SUCCESS_URL?: string;
+  CREEM_CANCEL_URL?: string;
+  EMAIL_API_KEY?: string;
+  EMAIL_FROM?: string;
+  SUPPORT_EMAIL?: string;
+  SESSION_SECRET?: string;
+  TURNSTILE_SECRET_KEY?: string;
 };
 
 type Variables = {
   ownerId: string;
 };
 
-type Platform = "instagram" | "tiktok" | "x" | "facebook" | "youtube" | "threads" | "reddit";
-type ProfileMetadata = {
-  displayName?: string | null;
-  bio?: string | null;
-  avatarUrl?: string | null;
+type WeekStatus = "open" | "closed" | "archived";
+type PlacementType = "standard" | "featured";
+type ProductType = "Website" | "Web App" | "Mobile App" | "AI Tool" | "SaaS" | "Developer Tool";
+
+type ListingRequest = {
+  productName?: string;
+  productUrl?: string;
+  url?: string;
+  shortDescription?: string;
+  fullDescription?: string;
+  logoUrl?: string;
+  screenshots?: string;
+  productType?: ProductType;
+  category?: string;
+  platforms?: string;
+  pricingModel?: string;
+  makerName: string;
+  makerXHandle?: string;
+  contactEmail: string;
+  launchDate?: string;
+  placementType?: PlacementType;
+  amountCents: number;
+  currency?: string;
+  weekSlug?: string;
+  paymentProvider?: "creem";
+};
+
+type CreemWebhookEvent = {
+  id?: string;
+  type?: string;
+  eventType?: string;
+  object?: {
+    id?: string;
+    request_id?: string;
+    customer?: { id?: string; email?: string } | string;
+    order?: {
+      id?: string;
+      amount?: number;
+      currency?: string;
+      status?: string;
+      customer?: { id?: string; email?: string } | string;
+    };
+    metadata?: Record<string, unknown>;
+  };
+  data?: {
+    order_id?: string;
+    request_id?: string;
+    customer_id?: string;
+    customer_email?: string;
+    payment_id?: string;
+    amount?: number;
+    currency?: string;
+    metadata?: Record<string, unknown>;
+  };
 };
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+const standardListingCents = 1900;
+const featuredListingCents = 7900;
 
 app.use("*", async (c, next) => {
   if (c.req.path.startsWith("/api/webhooks/")) {
     await next();
     return;
   }
-  const ownerId = await ensureOwner(c.env.DB, getCookie(c, "obs_session"));
-  c.set("ownerId", ownerId.ownerId);
-  if (ownerId.sessionToken) {
-    setCookie(c, "obs_session", ownerId.sessionToken, {
+  const owner = await ensureOwner(c.env.DB, getCookie(c, "obp_session"));
+  c.set("ownerId", owner.ownerId);
+  if (owner.sessionToken) {
+    setCookie(c, "obp_session", owner.sessionToken, {
       httpOnly: true,
       secure: true,
       sameSite: "Lax",
@@ -54,254 +106,225 @@ app.use("*", async (c, next) => {
 
 app.get("/api/session", (c) => c.json({ ownerId: c.get("ownerId") }));
 
-app.post("/api/profile/preview", async (c) => {
-  const body = await c.req.json<{ input: string }>();
-  const parsed = parseProfileInput(body.input);
-  if (!parsed) return c.json({ error: "Unsupported social profile URL" }, 400);
-
-  const existing = await c.env.DB.prepare(
-    "SELECT id, owner_id, platform, username, display_name, bio, profile_url, avatar_url, followers_count, following_count, posts_count, is_verified FROM social_profiles WHERE platform = ? AND normalized_username = ?"
-  )
-    .bind(parsed.platform, parsed.normalizedUsername)
-    .first();
-
-  if (existing) {
-    return c.json({ error: "This profile is already listed" }, 409);
-  }
-
-  const fetched = await fetchPublicProfile(parsed);
+app.post("/api/products/preview", async (c) => {
+  const body = await c.req.json<{ url: string }>();
+  const parsed = parsePublicUrl(body.url);
+  if (!parsed) return c.json({ error: "Invalid product URL" }, 400);
+  const metadata = await fetchProductMetadata(parsed);
   return c.json({
-    platform: parsed.platform,
-    username: parsed.username,
-    normalizedUsername: parsed.normalizedUsername,
-    profileUrl: parsed.profileUrl,
-    displayName: fetched.displayName,
-    bio: fetched.bio,
-    avatarUrl: fetched.avatarUrl,
-    followersCount: fetched.followersCount,
-    followingCount: fetched.followingCount,
-    postsCount: fetched.postsCount,
-    isVerified: Boolean(fetched.isVerified),
-    existingProfileId: null
+    productUrl: parsed.toString(),
+    title: metadata.title ?? readableNameFromUrl(parsed),
+    description: metadata.description ?? "",
+    logoUrl: metadata.logoUrl ?? faviconUrl(parsed),
+    screenshotUrl: metadata.imageUrl ?? null,
+    productType: inferProductType(parsed),
+    category: inferProductType(parsed) === "Mobile App" ? "Mobile Apps" : "Website",
+    platforms: inferProductType(parsed) === "Mobile App" ? inferAppPlatforms(parsed) : ["Web"]
   });
 });
 
-app.get("/api/groups", async (c) => {
-  const groups = await c.env.DB.prepare(
-    "SELECT id, group_number, status, member_count, max_members, visible_min_members FROM bid_groups WHERE status IN ('warming', 'open', 'full') ORDER BY group_number ASC"
+app.get("/api/weeks", async (c) => {
+  await ensureCurrentWeek(c.env.DB);
+  await refreshWeekStatuses(c.env.DB);
+  const weeks = await c.env.DB.prepare(
+    "SELECT id, slug, title, starts_at, ends_at, status, created_at FROM weeks ORDER BY starts_at DESC LIMIT 24"
   ).all();
-  return c.json({ groups: groups.results });
+  return c.json({ weeks: weeks.results });
 });
 
-app.get("/api/groups/:number", async (c) => {
-  const number = Number(c.req.param("number"));
-  const group = await c.env.DB.prepare("SELECT id, group_number, status, member_count, max_members, visible_min_members FROM bid_groups WHERE group_number = ?")
-    .bind(number)
-    .first<{ id: string }>();
-  if (!group) return c.json({ error: "Group not found" }, 404);
+app.get("/api/weeks/:slug", async (c) => {
+  await ensureCurrentWeek(c.env.DB);
+  await refreshWeekStatuses(c.env.DB);
+  const week = await c.env.DB.prepare("SELECT id, slug, title, starts_at, ends_at, status FROM weeks WHERE slug = ?")
+    .bind(c.req.param("slug"))
+    .first<{ id: string; slug: string }>();
+  if (!week) return c.json({ error: "Week not found" }, 404);
 
-  const profiles = await c.env.DB.prepare(
-    `SELECT p.id, p.owner_id, p.platform, p.username, p.display_name, p.bio, p.profile_url, p.avatar_url, p.fallback_avatar_bg, p.fallback_avatar_emoji,
-      p.followers_count, p.following_count, p.posts_count, p.is_verified, p.total_bid_cents, p.bid_reached_at,
-      COALESCE(clicks.clicks, 0) AS clicks
-     FROM social_profiles p
+  const listings = await c.env.DB.prepare(
+    `SELECT
+       l.id, l.owner_id, w.slug AS week_slug, p.name AS product_name, p.slug AS product_slug, p.url AS product_url,
+       p.short_description, p.full_description, p.logo_url, p.screenshots_json, p.product_type, p.category,
+       p.platforms_json, p.pricing_model, p.maker_name, p.maker_x_handle, p.contact_email, p.launch_date,
+       l.placement_type, l.paid_amount, l.currency, l.rank, l.starts_at, l.expires_at, pay.paid_at,
+       l.created_at, COALESCE(clicks.clicks, 0) AS clicks
+     FROM listings l
+     JOIN products p ON p.id = l.product_id
+     JOIN weeks w ON w.id = l.week_id
+     LEFT JOIN payments pay ON pay.listing_id = l.id AND pay.status = 'paid'
      LEFT JOIN (
-       SELECT profile_id, COUNT(*) AS clicks
+       SELECT listing_id, COUNT(*) AS clicks
        FROM analytics_events
        WHERE event_type = 'click'
-       GROUP BY profile_id
-     ) clicks ON clicks.profile_id = p.id
-     WHERE p.group_id = ? AND p.status = 'active'
-     ORDER BY p.total_bid_cents DESC, p.bid_reached_at ASC, p.id ASC
-     LIMIT 100`
+       GROUP BY listing_id
+     ) clicks ON clicks.listing_id = l.id
+     WHERE l.week_id = ? AND l.status = 'active'
+     ORDER BY l.rank ASC, l.placement_type DESC, l.paid_amount DESC, pay.paid_at ASC, l.created_at ASC`
   )
-    .bind(group.id)
+    .bind(week.id)
     .all();
-
-  return c.json({ group, profiles: profiles.results });
+  return c.json({ week, listings: listings.results });
 });
 
-app.post("/api/profiles/:id/click", async (c) => {
-  const profileId = c.req.param("id");
-  if (!isUuid(profileId)) return c.json({ error: "Invalid profile id" }, 400);
+app.post("/api/listings", async (c) => {
+  const body = await c.req.json<ListingRequest>();
+  const validation = validateListingRequest(body);
+  if (!validation.ok) return c.json({ error: validation.error }, 400);
 
-  const profile = await c.env.DB.prepare("SELECT id, group_id FROM social_profiles WHERE id = ? AND status = 'active'")
-    .bind(profileId)
-    .first<{ id: string; group_id: string }>();
-  if (!profile) return c.json({ error: "Profile not found" }, 404);
+  const week = body.weekSlug
+    ? await c.env.DB.prepare("SELECT * FROM weeks WHERE slug = ? AND status = 'open'").bind(body.weekSlug).first<Record<string, string>>()
+    : await ensureCurrentWeek(c.env.DB);
+  if (!week) return c.json({ error: "Current week is not open" }, 400);
 
-  const visitorHash = await sha256(
-    [
-      c.req.header("CF-Connecting-IP") ?? "",
-      c.req.header("User-Agent") ?? "",
-      new Date().toISOString().slice(0, 10)
-    ].join("|")
-  );
-  await c.env.DB.prepare("INSERT INTO analytics_events (id, profile_id, group_id, event_type, visitor_hash) VALUES (?, ?, ?, 'click', ?)")
-    .bind(crypto.randomUUID(), profile.id, profile.group_id, visitorHash)
-    .run();
-
-  const clicks = await c.env.DB.prepare("SELECT COUNT(*) AS clicks FROM analytics_events WHERE profile_id = ? AND event_type = 'click'")
-    .bind(profile.id)
-    .first<{ clicks: number }>();
-  return c.json({ clicks: clicks?.clicks ?? 0 });
-});
-
-app.post("/api/orders", async (c) => {
-  const body = await c.req.json<{
-    input: string;
-    amountCents: number;
-    currency?: string;
-    paymentProvider?: "paypal" | "creem" | "free";
-    avatarUrl?: string;
-  }>();
-  const parsed = parseProfileInput(body.input);
-  if (!parsed) return c.json({ error: "Unsupported social profile URL" }, 400);
-
+  const productUrl = validation.productUrl;
+  const normalizedUrl = normalizeUrl(productUrl);
   const amountCents = Math.trunc(body.amountCents);
-  if (!Number.isInteger(amountCents) || amountCents < numberEnv(c.env.MIN_BID_CENTS, 100)) {
-    return c.json({ error: "Bid is below minimum" }, 400);
-  }
+  if (!Number.isInteger(amountCents) || amountCents < 100) return c.json({ error: "Amount is below the minimum weekly listing fee" }, 400);
 
   const ownerId = c.get("ownerId");
-  const existing = await c.env.DB.prepare("SELECT id, owner_id, group_id FROM social_profiles WHERE platform = ? AND normalized_username = ?")
-    .bind(parsed.platform, parsed.normalizedUsername)
-    .first<{ id: string; owner_id: string; group_id: string }>();
+  const productId = crypto.randomUUID();
+  const listingId = crypto.randomUUID();
+  const paymentId = crypto.randomUUID();
+  const screenshots = splitCsv(body.screenshots ?? "");
+  const metadata = await fetchProductMetadata(productUrl);
+  const productName = cleanText(body.productName || metadata.title || readableNameFromUrl(productUrl), 120);
+  const shortDescription = cleanText(body.shortDescription || metadata.description || `${productName} is listed in this week's product directory.`, 180);
+  const fullDescription = cleanText(body.fullDescription || metadata.description || shortDescription, 2000);
+  const productType = body.productType || inferProductType(productUrl);
+  const category = body.category || (productType === "Mobile App" ? "Mobile Apps" : "Website");
+  const platforms = splitCsv(body.platforms ?? "").length ? splitCsv(body.platforms ?? "") : productType === "Mobile App" ? inferAppPlatforms(productUrl) : ["Web"];
+  const makerName = cleanText(body.makerName || "Submitted via URL", 120);
+  const contactEmail = isEmail(body.contactEmail) ? body.contactEmail!.trim().toLowerCase() : (c.env.SUPPORT_EMAIL ?? "support@outbidproduct.lol");
+  const placementType = body.placementType ?? "standard";
+  const slug = await uniqueProductSlug(c.env.DB, productName);
+  const logoUrl = sanitizeHttpsUrl(body.logoUrl) ?? metadata.logoUrl ?? faviconUrl(productUrl);
 
-  const provider = body.paymentProvider ?? "creem";
-  if (existing && provider === "free") {
-    return c.json({ error: "This profile is already listed" }, 409);
+  const existingProduct = await c.env.DB.prepare("SELECT id FROM products WHERE normalized_url = ?").bind(normalizedUrl).first<{ id: string }>();
+  const finalProductId = existingProduct?.id ?? productId;
+
+  try {
+    const statements: D1PreparedStatement[] = [];
+    if (!existingProduct) {
+      statements.push(
+        c.env.DB.prepare(
+          `INSERT INTO products
+            (id, name, slug, url, normalized_url, short_description, full_description, logo_url, screenshots_json, product_type,
+             category, platforms_json, pricing_model, maker_name, maker_x_handle, contact_email, launch_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          finalProductId,
+          productName,
+          slug,
+          productUrl.toString(),
+          normalizedUrl,
+          shortDescription,
+          fullDescription,
+          logoUrl,
+          JSON.stringify(screenshots),
+          productType,
+          cleanText(category, 80),
+          JSON.stringify(platforms),
+          cleanText(body.pricingModel ?? "Freemium", 80),
+          makerName,
+          cleanOptionalHandle(body.makerXHandle),
+          contactEmail,
+          body.launchDate || null
+        )
+      );
+    }
+    statements.push(
+      c.env.DB.prepare(
+        `INSERT INTO listings
+          (id, product_id, week_id, owner_id, placement_type, paid_amount, currency, rank, status, starts_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?)`
+      ).bind(listingId, finalProductId, week.id, ownerId, placementType, amountCents, body.currency ?? "USD", week.starts_at, week.ends_at),
+      c.env.DB.prepare(
+        `INSERT INTO payments
+          (id, listing_id, provider, provider_order_id, amount, currency, status)
+         VALUES (?, ?, 'creem', ?, ?, ?, 'pending')`
+      ).bind(paymentId, listingId, paymentId, amountCents, body.currency ?? "USD")
+    );
+    await c.env.DB.batch(statements);
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes("unique")) {
+      return c.json({ error: "This product already has the same placement type in this week" }, 409);
+    }
+    throw error;
   }
-  if (existing && existing.owner_id !== ownerId) {
-    return c.json({ error: "Profile is already listed by another payer" }, 409);
-  }
-  if (existing && amountCents < numberEnv(c.env.MIN_INCREMENT_CENTS, 100)) {
-    return c.json({ error: "Top-up is below minimum increment" }, 400);
-  }
 
-  const orderId = crypto.randomUUID();
-  const draft = {
-    ...parsed,
-    ...(await fetchPublicProfile(parsed)),
-    avatarUrl: sanitizeAvatarUrl(body.avatarUrl)
-  };
-
-  const orderType = existing ? "top_up" : "initial";
-  const targetGroup = existing ? null : await chooseWritableGroup(c.env.DB, runtimeGroupConfig(c.env));
-  const groupId = existing?.group_id ?? targetGroup?.id ?? null;
-  const minimumRequiredCents = provider === "free"
-    ? numberEnv(c.env.MIN_BID_CENTS, 100)
-    : existing
-      ? numberEnv(c.env.MIN_INCREMENT_CENTS, 100)
-      : await minimumInitialBidCents(c.env.DB, groupId, numberEnv(c.env.MIN_BID_CENTS, 100), numberEnv(c.env.MIN_INCREMENT_CENTS, 100));
-
-  if (amountCents < minimumRequiredCents) {
-    return c.json({ error: "Bid is below required amount", minimumRequiredCents }, 400);
-  }
-
-  await c.env.DB.prepare(
-    `INSERT INTO orders
-      (id, owner_id, profile_id, group_id, platform, username, order_type, amount_cents, currency, status, payment_provider, profile_draft_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
-  )
-    .bind(
-      orderId,
-      ownerId,
-      existing?.id ?? null,
-      groupId,
-      parsed.platform,
-      parsed.username,
-      orderType,
+  try {
+    const checkout = await createCreemCheckout(c.env, {
+      paymentId,
+      listingId,
+      weekId: week.id,
+      weekSlug: String(week.slug),
+      placementType,
       amountCents,
-      body.currency ?? "USD",
-      provider,
-      JSON.stringify(draft)
-    )
-    .run();
-
-  if (provider === "free") {
-    try {
-      await applyPaidOrder(c.env.DB, {
-        provider: "free",
-        eventId: `free:${orderId}`,
-        orderId,
-        providerPaymentId: `free_${orderId}`,
-        payerEmail: null,
-        ...runtimeGroupConfig(c.env)
-      });
-    } catch (error) {
-      await c.env.DB.prepare("UPDATE orders SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(orderId).run();
-      if (error instanceof Error && error.message.toLowerCase().includes("unique")) {
-        return c.json({ error: "This profile is already listed" }, 409);
-      }
-      throw error;
-    }
-    return c.json({
-      orderId,
-      provider,
-      status: "paid",
-      minimumRequiredCents
+      currency: body.currency ?? "USD",
+      productName,
+      expiresAt: String(week.ends_at),
+      appUrl: new URL(c.req.url).origin
     });
+    await c.env.DB.prepare("UPDATE payments SET provider_order_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+      .bind(checkout.checkoutId, paymentId)
+      .run();
+    return c.json({
+      listingId,
+      paymentId,
+      provider: "creem",
+      checkoutId: checkout.checkoutId,
+      checkoutUrl: checkout.checkoutUrl,
+      expiresAt: week.ends_at
+    });
+  } catch (error) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(paymentId),
+      c.env.DB.prepare("UPDATE listings SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(listingId)
+    ]);
+    return c.json({ error: error instanceof Error ? error.message : "Creem checkout failed" }, 502);
   }
-
-  if (provider === "creem") {
-    try {
-      const checkout = await createCreemCheckout(c.env, {
-        orderId,
-        amountCents,
-        currency: body.currency ?? "USD",
-        description: `OutbidSocial ${orderType === "initial" ? "initial bid" : "top-up"} for @${parsed.username}`,
-        appUrl: new URL(c.req.url).origin,
-        listingId: existing?.id ?? `draft_${orderId}`,
-        groupId,
-        paymentType: orderType === "initial" ? "initial_bid" : "top_up"
-      });
-      await c.env.DB.prepare("UPDATE orders SET provider_checkout_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(checkout.checkoutId, orderId).run();
-      return c.json({
-        orderId,
-        provider,
-        checkoutId: checkout.checkoutId,
-        checkoutUrl: checkout.checkoutUrl,
-        minimumRequiredCents
-      });
-    } catch (error) {
-      await c.env.DB.prepare("UPDATE orders SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(orderId).run();
-      return c.json({ error: error instanceof Error ? error.message : "Creem checkout failed" }, 502);
-    }
-  }
-
-  return c.json({
-    orderId,
-    provider,
-    checkoutUrl: `${c.env.APP_URL}/pay/${provider}?order_id=${orderId}`,
-    note: "Create the provider checkout with this order id in metadata. Do not mark paid until webhook verification succeeds."
-  });
 });
 
-app.post("/api/webhooks/paypal", async (c) => {
-  const rawBody = await c.req.text();
-  const event = JSON.parse(rawBody) as { id?: string; event_type?: string; resource?: { custom_id?: string; invoice_id?: string; amount?: { value?: string; currency_code?: string }; payer?: { email_address?: string } } };
-
-  const verified = await verifyPayPalWebhook(c.env, c.req.raw, rawBody);
-  if (!verified) return c.json({ error: "Invalid webhook signature" }, 401);
-
-  const orderId = event.resource?.custom_id ?? event.resource?.invoice_id;
-  if (!event.id || !orderId || event.event_type !== "CHECKOUT.ORDER.APPROVED") {
-    return c.json({ received: true, ignored: true });
-  }
-
-  await applyPaidOrder(c.env.DB, {
-    provider: "paypal",
-    eventId: event.id,
-    orderId,
-    providerPaymentId: event.id,
-    payerEmail: event.resource?.payer?.email_address ?? null,
-    maxGroupSize: numberEnv(c.env.MAX_GROUP_SIZE, 100),
-    openNextGroupAt: numberEnv(c.env.OPEN_NEXT_GROUP_AT, 70),
-    minVisibleGroupSize: numberEnv(c.env.MIN_VISIBLE_GROUP_SIZE, 10)
-  });
-
+app.post("/api/listings/:id/click", async (c) => {
+  const listingId = c.req.param("id");
+  if (!isUuid(listingId)) return c.json({ error: "Invalid listing id" }, 400);
+  const listing = await c.env.DB.prepare("SELECT id, product_id, week_id FROM listings WHERE id = ? AND status = 'active'")
+    .bind(listingId)
+    .first<{ id: string; product_id: string; week_id: string }>();
+  if (!listing) return c.json({ error: "Listing not found" }, 404);
+  const visitorHash = await sha256([
+    c.req.header("CF-Connecting-IP") ?? "",
+    c.req.header("User-Agent") ?? "",
+    new Date().toISOString().slice(0, 10)
+  ].join("|"));
+  await c.env.DB.prepare(
+    "INSERT INTO analytics_events (id, listing_id, product_id, week_id, event_type, visitor_hash) VALUES (?, ?, ?, ?, 'click', ?)"
+  ).bind(crypto.randomUUID(), listing.id, listing.product_id, listing.week_id, visitorHash).run();
   return c.json({ received: true });
+});
+
+app.get("/api/me/listings", async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT l.*, p.name, p.url, w.slug AS week_slug
+     FROM listings l
+     JOIN products p ON p.id = l.product_id
+     JOIN weeks w ON w.id = l.week_id
+     WHERE l.owner_id = ?
+     ORDER BY l.created_at DESC`
+  ).bind(c.get("ownerId")).all();
+  return c.json({ listings: rows.results });
+});
+
+app.get("/api/payments/:id/status", async (c) => {
+  const paymentId = c.req.param("id");
+  if (!isUuid(paymentId)) return c.json({ error: "Invalid payment id" }, 400);
+  const payment = await c.env.DB.prepare(
+    `SELECT pay.id, pay.status, pay.amount, pay.currency, pay.provider_order_id, pay.paid_at, l.status AS listing_status
+     FROM payments pay
+     JOIN listings l ON l.id = pay.listing_id
+     WHERE pay.id = ? AND l.owner_id = ?`
+  ).bind(paymentId, c.get("ownerId")).first();
+  if (!payment) return c.json({ error: "Payment not found" }, 404);
+  return c.json(payment);
 });
 
 app.post("/api/webhooks/creem", async (c) => {
@@ -310,328 +333,241 @@ app.post("/api/webhooks/creem", async (c) => {
   const verified = await verifyCreemWebhook(c.env, c.req.raw, rawBody);
   if (!verified) return c.json({ error: "Invalid webhook signature" }, 401);
 
-  const eventType = event.eventType ?? event.type;
-  if (eventType === "refund.created" || eventType === "dispute.created") {
-    await markCreemOrderException(c.env.DB, event, eventType);
-    return c.json({ received: true });
+  const eventId = event.id;
+  const eventType = event.eventType ?? event.type ?? "unknown";
+  if (!eventId) return c.json({ received: true, ignored: true });
+
+  const inserted = await c.env.DB.prepare(
+    "INSERT OR IGNORE INTO webhook_events (id, provider_event_id, event_type) VALUES (?, ?, ?)"
+  ).bind(crypto.randomUUID(), eventId, eventType).run();
+  if ((inserted.meta.changes ?? 0) < 1) return c.json({ received: true, duplicate: true });
+
+  if (eventType === "checkout.completed") {
+    const parsed = parseCreemCheckoutEvent(event);
+    if (parsed.paymentId) {
+      await activatePaidListing(c.env.DB, {
+        providerEventId: eventId,
+        paymentId: parsed.paymentId,
+        providerOrderId: parsed.providerOrderId ?? eventId,
+        providerCustomerId: parsed.customerId,
+        amountCents: parsed.amountCents,
+        currency: parsed.currency,
+        customerEmail: parsed.customerEmail,
+        emailApiKey: c.env.EMAIL_API_KEY ?? null,
+        emailFrom: c.env.EMAIL_FROM ?? "OutbidProduct <support@outbidproduct.lol>",
+        supportEmail: c.env.SUPPORT_EMAIL ?? "support@outbidproduct.lol"
+      });
+    }
+  } else if (eventType === "refund.created" || eventType === "dispute.created") {
+    const parsed = parseCreemCheckoutEvent(event);
+    if (parsed.paymentId) await markPaymentException(c.env.DB, parsed.paymentId, eventType === "refund.created" ? "refunded" : "disputed");
   }
 
-  if (!event.id || eventType !== "checkout.completed") {
-    return c.json({ received: true, ignored: true });
-  }
-
-  const creem = parseCreemCheckoutEvent(event);
-  if (!creem.orderId) return c.json({ received: true, ignored: true });
-
-  const order = await c.env.DB.prepare("SELECT amount_cents, currency, status FROM orders WHERE id = ?").bind(creem.orderId).first<{ amount_cents: number; currency: string; status: string }>();
-  if (!order) return c.json({ received: true, ignored: true });
-  if (creem.amountCents !== null && creem.amountCents !== order.amount_cents) {
-    await c.env.DB.prepare("UPDATE orders SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending'").bind(creem.orderId).run();
-    return c.json({ error: "Creem amount mismatch" }, 400);
-  }
-
-  await applyPaidOrder(c.env.DB, {
-    provider: "creem",
-    eventId: event.id,
-    orderId: creem.orderId,
-    providerPaymentId: creem.paymentId ?? event.id,
-    payerEmail: creem.customerEmail,
-    ...runtimeGroupConfig(c.env)
-  });
+  await c.env.DB.prepare("UPDATE webhook_events SET processed_at = CURRENT_TIMESTAMP WHERE provider_event_id = ?").bind(eventId).run();
   return c.json({ received: true });
 });
 
-app.get("/api/me/listings", async (c) => {
-  const rows = await c.env.DB.prepare(
-    `SELECT p.*, g.group_number
-     FROM social_profiles p
-     JOIN bid_groups g ON g.id = p.group_id
-     WHERE p.owner_id = ?
-     ORDER BY p.created_at DESC`
-  )
-    .bind(c.get("ownerId"))
-    .all();
-  return c.json({ profiles: rows.results });
-});
-
-app.get("/api/me/orders", async (c) => {
-  const rows = await c.env.DB.prepare("SELECT * FROM orders WHERE owner_id = ? ORDER BY created_at DESC").bind(c.get("ownerId")).all();
-  return c.json({ orders: rows.results });
-});
-
-app.get("/api/orders/:id/status", async (c) => {
-  const orderId = c.req.param("id");
-  if (!isUuid(orderId)) return c.json({ error: "Invalid order id" }, 400);
-  const order = await c.env.DB.prepare(
-    `SELECT id, status, amount_cents, currency, provider_checkout_id, provider_payment_id, paid_at, updated_at
-     FROM orders
-     WHERE id = ? AND owner_id = ?`
-  )
-    .bind(orderId, c.get("ownerId"))
-    .first();
-  if (!order) return c.json({ error: "Order not found" }, 404);
-  return c.json(order);
-});
-
-app.post("/api/orders/:id/confirm-creem-return", async (c) => {
-  const orderId = c.req.param("id");
-  if (!isUuid(orderId)) return c.json({ error: "Invalid order id" }, 400);
-  if (!c.env.CREEM_API_KEY) return c.json({ error: "Creem is not configured" }, 500);
-
-  const body = await c.req.json<Record<string, string | null | undefined>>();
-  const requestId = body.request_id;
-  const checkoutId = body.checkout_id;
-  const creemOrderId = body.order_id;
-  const signature = body.signature;
-  if (requestId !== orderId || !checkoutId || !signature) {
-    return c.json({ error: "Missing Creem return parameters" }, 400);
-  }
-  if (body.product_id && body.product_id !== c.env.CREEM_PRODUCT_ID) {
-    return c.json({ error: "Creem product mismatch" }, 400);
-  }
-  const verified = await verifyCreemRedirectSignature(body, c.env.CREEM_API_KEY);
-  if (!verified) return c.json({ error: "Invalid Creem return signature" }, 401);
-
-  const order = await c.env.DB.prepare("SELECT id, owner_id, status, provider_checkout_id FROM orders WHERE id = ? AND owner_id = ?")
-    .bind(orderId, c.get("ownerId"))
-    .first<{ id: string; owner_id: string; status: string; provider_checkout_id: string | null }>();
-  if (!order) return c.json({ error: "Order not found" }, 404);
-  if (order.provider_checkout_id !== checkoutId) return c.json({ error: "Checkout mismatch" }, 400);
-  if (order.status === "paid") return c.json({ status: "paid" });
-  if (order.status !== "pending") return c.json({ status: order.status });
-
-  await applyPaidOrder(c.env.DB, {
-    provider: "creem",
-    eventId: `redirect:${checkoutId}:${creemOrderId ?? orderId}`,
-    orderId,
-    providerPaymentId: creemOrderId ?? checkoutId,
-    payerEmail: null,
-    ...runtimeGroupConfig(c.env)
-  });
-
-  const updated = await c.env.DB.prepare("SELECT status FROM orders WHERE id = ?").bind(orderId).first<{ status: string }>();
-  return c.json({ status: updated?.status ?? "pending" });
-});
-
-async function applyPaidOrder(
-  db: D1Database,
-  input: {
-    provider: string;
-    eventId: string;
-    orderId: string;
-    providerPaymentId: string;
-    payerEmail: string | null;
-    maxGroupSize: number;
-    openNextGroupAt: number;
-    minVisibleGroupSize: number;
-  }
-) {
-  const existingEvent = await db.prepare("SELECT id FROM payment_events WHERE provider = ? AND provider_event_id = ?").bind(input.provider, input.eventId).first();
-  if (existingEvent) return;
-
-  const order = await db.prepare("SELECT * FROM orders WHERE id = ?").bind(input.orderId).first<Record<string, string | number | null>>();
-  if (!order || order.status !== "pending") return;
-
-  const eventId = crypto.randomUUID();
-  await db.prepare("INSERT INTO payment_events (id, provider, provider_event_id, order_id, event_type) VALUES (?, ?, ?, ?, 'paid')")
-    .bind(eventId, input.provider, input.eventId, input.orderId)
-    .run();
-
-  if (order.profile_id) {
+async function activatePaidListing(db: D1Database, input: { providerEventId: string; paymentId: string; providerOrderId: string; providerCustomerId: string | null; amountCents: number | null; currency: string | null; customerEmail: string | null; emailApiKey: string | null; emailFrom: string; supportEmail: string }) {
+  const payment = await db.prepare(
+    `SELECT pay.*, l.id AS listing_id, l.week_id, l.paid_amount, l.currency AS listing_currency, l.status AS listing_status,
+       l.expires_at, p.name AS product_name, p.contact_email
+     FROM payments pay
+     JOIN listings l ON l.id = pay.listing_id
+     JOIN products p ON p.id = l.product_id
+     WHERE pay.id = ?`
+  ).bind(input.paymentId).first<Record<string, string | number | null>>();
+  if (!payment || payment.status === "paid") return;
+  if (input.amountCents !== null && input.amountCents !== Number(payment.amount)) {
     await db.batch([
-      db.prepare(
-        `UPDATE social_profiles
-         SET total_bid_cents = total_bid_cents + ?, bid_reached_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND owner_id = ?`
-      ).bind(order.amount_cents, order.profile_id, order.owner_id),
-      db.prepare(
-        `UPDATE orders
-         SET status = 'paid', provider_payment_id = ?, payer_email = ?, paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?`
-      ).bind(input.providerPaymentId, input.payerEmail, input.orderId),
-      db.prepare("UPDATE payment_events SET processed_at = CURRENT_TIMESTAMP WHERE id = ?").bind(eventId)
+      db.prepare("UPDATE payments SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(input.paymentId),
+      db.prepare("UPDATE listings SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending'").bind(payment.listing_id)
     ]);
-    return;
+    throw new Error("Creem amount mismatch");
   }
-
-  const group = order.group_id ? { id: String(order.group_id) } : await chooseWritableGroup(db, input);
-  const draft = JSON.parse(String(order.profile_draft_json));
-  const fallback = fallbackAvatar(draft.normalizedUsername);
-  const profileId = crypto.randomUUID();
 
   await db.batch([
     db.prepare(
-      `INSERT INTO social_profiles
-        (id, owner_id, group_id, platform, username, normalized_username, display_name, bio, profile_url, avatar_url,
-         fallback_avatar_bg, fallback_avatar_emoji, followers_count, following_count, posts_count, is_verified,
-         total_bid_cents, bid_reached_at, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'active')`
-    ).bind(
-      profileId,
-      order.owner_id,
-      group.id,
-      draft.platform,
-      draft.username,
-      draft.normalizedUsername,
-      draft.displayName,
-      draft.bio,
-      draft.profileUrl,
-      draft.avatarUrl,
-      fallback.bg,
-      fallback.emoji,
-      draft.followersCount,
-      draft.followingCount,
-      draft.postsCount,
-      draft.isVerified ? 1 : 0,
-      order.amount_cents
-    ),
-    db.prepare("UPDATE bid_groups SET member_count = member_count + 1, status = CASE WHEN member_count + 1 >= max_members THEN 'full' WHEN member_count + 1 >= visible_min_members THEN 'open' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-      .bind(group.id),
+      `UPDATE payments
+       SET provider_order_id = ?, provider_customer_id = ?, status = 'paid', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'pending'`
+    ).bind(input.providerOrderId, input.providerCustomerId, input.paymentId),
     db.prepare(
-      `UPDATE orders
-       SET status = 'paid', profile_id = ?, group_id = ?, provider_payment_id = ?, payer_email = ?, paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`
-    ).bind(profileId, group.id, input.providerPaymentId, input.payerEmail, input.orderId),
-    db.prepare("UPDATE payment_events SET processed_at = CURRENT_TIMESTAMP WHERE id = ?").bind(eventId)
+      `UPDATE listings
+       SET status = 'active', starts_at = CURRENT_TIMESTAMP, expires_at = COALESCE(expires_at, (SELECT ends_at FROM weeks WHERE id = week_id)), updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'pending'`
+    ).bind(payment.listing_id)
   ]);
-}
-
-async function chooseWritableGroup(db: D1Database, config: { maxGroupSize: number; openNextGroupAt: number; minVisibleGroupSize: number }) {
-  const group =
-    (await db.prepare("SELECT * FROM bid_groups WHERE status IN ('warming', 'open') AND member_count < ? ORDER BY group_number ASC LIMIT 1")
-      .bind(config.openNextGroupAt)
-      .first<{ id: string }>()) ??
-    (await db.prepare("SELECT * FROM bid_groups WHERE status IN ('warming', 'open') AND member_count < max_members ORDER BY group_number ASC LIMIT 1").first<{ id: string }>());
-
-  if (group) return group;
-
-  const last = await db.prepare("SELECT COALESCE(MAX(group_number), 0) as max_group_number FROM bid_groups").first<{ max_group_number: number }>();
-  const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO bid_groups (id, group_number, status, max_members, visible_min_members) VALUES (?, ?, 'warming', ?, ?)")
-    .bind(id, (last?.max_group_number ?? 0) + 1, config.maxGroupSize, config.minVisibleGroupSize)
-    .run();
-  return { id };
-}
-
-async function minimumInitialBidCents(db: D1Database, groupId: string | null, floorCents: number, incrementCents: number) {
-  if (!groupId) return floorCents;
-  const leader = await db.prepare("SELECT total_bid_cents FROM social_profiles WHERE group_id = ? AND status = 'active' ORDER BY total_bid_cents DESC, bid_reached_at ASC, id ASC LIMIT 1")
-    .bind(groupId)
-    .first<{ total_bid_cents: number }>();
-  return Math.max(floorCents, (leader?.total_bid_cents ?? 0) + incrementCents);
-}
-
-function runtimeGroupConfig(env: Bindings) {
-  return {
-    maxGroupSize: numberEnv(env.MAX_GROUP_SIZE, 100),
-    openNextGroupAt: numberEnv(env.OPEN_NEXT_GROUP_AT, 70),
-    minVisibleGroupSize: numberEnv(env.MIN_VISIBLE_GROUP_SIZE, 10)
-  };
-}
-
-async function createCreemCheckout(
-  env: Bindings,
-  input: {
-    orderId: string;
-    amountCents: number;
-    currency: string;
-    description: string;
-    appUrl: string;
-    listingId: string;
-    groupId: string | null;
-    paymentType: "initial_bid" | "top_up";
-  }
-) {
-  if (!env.CREEM_API_KEY || !env.CREEM_PRODUCT_ID) {
-    throw new Error("Creem is not configured. Set CREEM_API_KEY and CREEM_PRODUCT_ID.");
-  }
-  const adapter = new CreemAdapter(env.CREEM_API_KEY, env.CREEM_PRODUCT_ID, env.CREEM_API_BASE ?? "https://test-api.creem.io");
-  return adapter.createCheckout({
-    orderId: input.orderId,
-    productId: env.CREEM_PRODUCT_ID,
-    amountCents: input.amountCents,
-    currency: input.currency,
-    description: input.description,
-    successUrl: `${input.appUrl}/payment/success?request_id=${input.orderId}`,
-    cancelUrl: `${input.appUrl}/payment/cancel?request_id=${input.orderId}`,
-    metadata: {
-      listing_id: input.listingId,
-      group_id: input.groupId,
-      payment_type: input.paymentType
-    }
+  await recalculateWeekRanks(db, String(payment.week_id));
+  await sendConfirmationEmail({
+    emailApiKey: input.emailApiKey,
+    from: input.emailFrom,
+    to: String(payment.contact_email),
+    productName: String(payment.product_name),
+    expiresAt: String(payment.expires_at),
+    supportEmail: input.supportEmail
   });
 }
 
-type CreemWebhookEvent = {
-  id?: string;
-  type?: string;
-  eventType?: string;
-  object?: {
-    id?: string;
-    request_id?: string;
-    customer?: { email?: string } | string;
-    order?: {
-      id?: string;
-      amount?: number;
-      currency?: string;
-      status?: string;
-      customer?: { email?: string } | string;
-    };
-    metadata?: Record<string, unknown>;
-  };
-  data?: {
-    order_id?: string;
-    request_id?: string;
-    customer_email?: string;
-    payment_id?: string;
-    amount?: number;
-    metadata?: Record<string, unknown>;
-  };
-};
+async function markPaymentException(db: D1Database, paymentId: string, status: "refunded" | "disputed") {
+  const payment = await db.prepare("SELECT listing_id FROM payments WHERE id = ?").bind(paymentId).first<{ listing_id: string }>();
+  if (!payment) return;
+  await db.batch([
+    db.prepare("UPDATE payments SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(status, paymentId),
+    db.prepare("UPDATE listings SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(status, payment.listing_id)
+  ]);
+}
+
+async function ensureCurrentWeek(db: D1Database) {
+  const range = currentWeekRange();
+  const slug = currentWeekSlug(range.startsAt);
+  const existing = await db.prepare("SELECT * FROM weeks WHERE slug = ?").bind(slug).first<Record<string, string>>();
+  if (existing) return existing;
+  const id = crypto.randomUUID();
+  await db.prepare(
+    "INSERT INTO weeks (id, slug, title, starts_at, ends_at, status) VALUES (?, ?, ?, ?, ?, 'open')"
+  ).bind(id, slug, "This Week", range.startsAt.toISOString(), range.endsAt.toISOString()).run();
+  return (await db.prepare("SELECT * FROM weeks WHERE id = ?").bind(id).first<Record<string, string>>())!;
+}
+
+async function refreshWeekStatuses(db: D1Database) {
+  await db.batch([
+    db.prepare("UPDATE weeks SET status = 'archived' WHERE ends_at < CURRENT_TIMESTAMP AND status != 'archived'"),
+    db.prepare("UPDATE listings SET status = 'expired', updated_at = CURRENT_TIMESTAMP WHERE expires_at < CURRENT_TIMESTAMP AND status = 'active'")
+  ]);
+}
+
+async function recalculateWeekRanks(db: D1Database, weekId: string) {
+  const rows = await db.prepare(
+    `SELECT l.id
+     FROM listings l
+     LEFT JOIN payments p ON p.listing_id = l.id AND p.status = 'paid'
+     WHERE l.week_id = ? AND l.status = 'active'
+     ORDER BY CASE l.placement_type WHEN 'featured' THEN 2 ELSE 1 END DESC, l.paid_amount DESC, p.paid_at ASC, l.created_at ASC, l.id ASC`
+  ).bind(weekId).all<{ id: string }>();
+  const statements = rows.results.map((row, index) => db.prepare("UPDATE listings SET rank = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(index + 1, row.id));
+  if (statements.length) await db.batch(statements);
+}
+
+async function createCreemCheckout(env: Bindings, input: { paymentId: string; listingId: string; weekId: string; weekSlug: string; placementType: PlacementType; amountCents: number; currency: string; productName: string; expiresAt: string; appUrl: string }) {
+  const productId = input.placementType === "featured" ? env.CREEM_PRODUCT_ID_FEATURED : env.CREEM_PRODUCT_ID_STANDARD;
+  if (!env.CREEM_API_KEY || !productId) {
+    throw new Error("Creem is not configured. Set CREEM_API_KEY and the matching CREEM_PRODUCT_ID_STANDARD or CREEM_PRODUCT_ID_FEATURED.");
+  }
+  const adapter = new CreemAdapter(env.CREEM_API_KEY, productId, env.CREEM_API_BASE ?? "https://api.creem.io");
+  const publicUrl = env.PUBLIC_SITE_URL ?? env.APP_URL ?? input.appUrl;
+  return adapter.createCheckout({
+    orderId: input.paymentId,
+    productId,
+    amountCents: input.amountCents,
+    currency: input.currency,
+    description: `OutbidProduct ${placementLabel(input.placementType)} for ${input.productName} through ${input.expiresAt}`,
+    successUrl: withRequestId(env.CREEM_SUCCESS_URL || `${publicUrl}/payment/success`, input.paymentId),
+    cancelUrl: withRequestId(env.CREEM_CANCEL_URL || `${publicUrl}/payment/cancel`, input.paymentId),
+    metadata: {
+      payment_id: input.paymentId,
+      listing_id: input.listingId,
+      week_id: input.weekId,
+      week_slug: input.weekSlug,
+      placement_type: input.placementType,
+      rights: "listing_and_placement_only",
+      expires_at: input.expiresAt
+    }
+  });
+}
 
 function parseCreemCheckoutEvent(event: CreemWebhookEvent) {
   const object = event.object;
   const order = object?.order;
   const metadata = object?.metadata ?? event.data?.metadata;
-  const orderId = object?.request_id ?? event.data?.request_id ?? event.data?.order_id ?? stringMeta(metadata, "order_id") ?? null;
+  const paymentId = object?.request_id ?? event.data?.request_id ?? event.data?.order_id ?? stringMeta(metadata, "payment_id") ?? stringMeta(metadata, "order_id") ?? null;
   const customer = order?.customer ?? object?.customer;
-  const customerEmail =
-    event.data?.customer_email ??
-    (typeof customer === "object" ? customer.email : null) ??
-    null;
+  const customerEmail = event.data?.customer_email ?? (typeof customer === "object" ? customer.email : null) ?? null;
+  const customerId = event.data?.customer_id ?? (typeof customer === "object" ? customer.id : typeof customer === "string" ? customer : null) ?? null;
   return {
-    orderId,
-    paymentId: order?.id ?? event.data?.payment_id ?? object?.id ?? null,
+    paymentId,
+    providerOrderId: order?.id ?? event.data?.payment_id ?? object?.id ?? null,
+    customerId,
+    customerEmail,
     amountCents: typeof order?.amount === "number" ? order.amount : typeof event.data?.amount === "number" ? event.data.amount : null,
-    currency: order?.currency ?? null,
-    customerEmail
+    currency: order?.currency ?? event.data?.currency ?? null
   };
 }
 
-async function markCreemOrderException(db: D1Database, event: CreemWebhookEvent, eventType: string) {
-  const parsed = parseCreemCheckoutEvent(event);
-  if (!event.id || !parsed.orderId) return;
-  const status = eventType === "refund.created" ? "refunded" : "disputed";
-  const inserted = await db.prepare("INSERT OR IGNORE INTO payment_events (id, provider, provider_event_id, order_id, event_type, processed_at) VALUES (?, 'creem', ?, ?, ?, CURRENT_TIMESTAMP)")
-    .bind(crypto.randomUUID(), event.id, parsed.orderId, eventType)
-    .run();
-  if ((inserted.meta.changes ?? 0) < 1) return;
-
-  const order = await db.prepare("SELECT id, profile_id, amount_cents, status FROM orders WHERE id = ?").bind(parsed.orderId).first<{ id: string; profile_id: string | null; amount_cents: number; status: string }>();
-  if (!order) return;
-  const statements = [db.prepare("UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(status, parsed.orderId)];
-  if (order.profile_id && order.status === "paid") {
-    statements.push(
-      db.prepare("UPDATE social_profiles SET total_bid_cents = max(0, total_bid_cents - ?), bid_reached_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-        .bind(order.amount_cents, order.profile_id)
-    );
-  }
-  await db.batch(statements);
+function validateListingRequest(body: ListingRequest): { ok: true; productUrl: URL } | { ok: false; error: string } {
+  const productUrl = parsePublicUrl(body.productUrl ?? body.url ?? "");
+  if (!productUrl) return { ok: false, error: "Invalid product URL" };
+  if (body.placementType && !["standard", "featured"].includes(body.placementType)) return { ok: false, error: "Invalid placement type" };
+  if (body.productType && !["Website", "Web App", "Mobile App", "AI Tool", "SaaS", "Developer Tool"].includes(body.productType)) return { ok: false, error: "Invalid product type" };
+  return { ok: true, productUrl };
 }
 
-function stringMeta(metadata: Record<string, unknown> | undefined, key: string) {
-  const value = metadata?.[key];
-  return typeof value === "string" ? value : null;
+function parsePublicUrl(value: string) {
+  try {
+    const url = new URL(value.trim().startsWith("http") ? value.trim() : `https://${value.trim()}`);
+    if (!["https:", "http:"].includes(url.protocol)) return null;
+    if (!url.hostname.includes(".")) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchProductMetadata(productUrl: URL) {
+  try {
+    const response = await fetch(productUrl.toString(), {
+      headers: {
+        Accept: "text/html,application/xhtml+xml",
+        "User-Agent": "OutbidProductBot/1.0 (+https://outbidproduct.lol)"
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!response.ok) return {};
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("text/html")) return {};
+    const html = (await response.text()).slice(0, 120000);
+    const title = firstNonEmpty(titleContent(html), metaContent(html, "property", "og:title"), metaContent(html, "name", "twitter:title"));
+    const description = firstNonEmpty(metaContent(html, "name", "description"), metaContent(html, "property", "og:description"), metaContent(html, "name", "twitter:description"));
+    const imageUrl = firstNonEmpty(metaContent(html, "property", "og:image"), metaContent(html, "name", "twitter:image"));
+    const icon = inferProductType(productUrl) === "Mobile App"
+      ? firstNonEmpty(linkHref(html, "apple-touch-icon"), imageUrl, linkHref(html, "icon"), linkHref(html, "shortcut icon"))
+      : firstNonEmpty(linkHref(html, "icon"), linkHref(html, "shortcut icon"), linkHref(html, "apple-touch-icon"));
+    return {
+      title: cleanText(title ?? readableNameFromUrl(productUrl), 120),
+      description: cleanText(description ?? "", 220),
+      imageUrl: absolutizeUrl(imageUrl, productUrl),
+      logoUrl: absolutizeUrl(icon, productUrl) ?? faviconUrl(productUrl)
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function uniqueProductSlug(db: D1Database, name: string) {
+  const base = slugify(name);
+  for (let index = 0; index < 20; index += 1) {
+    const slug = index === 0 ? base : `${base}-${index + 1}`;
+    const existing = await db.prepare("SELECT id FROM products WHERE slug = ?").bind(slug).first();
+    if (!existing) return slug;
+  }
+  return `${base}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+function currentWeekRange(anchor = new Date()) {
+  const date = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate()));
+  const day = date.getUTCDay();
+  const wednesdayOffset = day >= 3 ? 3 - day : -4 - day;
+  const startsAt = new Date(date);
+  startsAt.setUTCDate(date.getUTCDate() + wednesdayOffset);
+  startsAt.setUTCHours(0, 0, 0, 0);
+  const endsAt = new Date(startsAt);
+  endsAt.setUTCDate(startsAt.getUTCDate() + 7);
+  endsAt.setUTCHours(0, 0, 0, 0);
+  return { startsAt, endsAt };
+}
+
+function currentWeekSlug(startsAt: Date) {
+  return `week-${startsAt.toISOString().slice(0, 10)}`;
 }
 
 async function ensureOwner(db: D1Database, sessionToken?: string) {
@@ -643,7 +579,6 @@ async function ensureOwner(db: D1Database, sessionToken?: string) {
       return { ownerId: session.owner_id };
     }
   }
-
   const ownerId = await createUniqueOwnerId(db);
   const sessionId = crypto.randomUUID();
   const token = crypto.randomUUID() + crypto.randomUUID();
@@ -663,151 +598,88 @@ async function createUniqueOwnerId(db: D1Database) {
   throw new Error("Unable to allocate unique owner id");
 }
 
-function parseProfileInput(value: string): { platform: Platform; username: string; normalizedUsername: string; profileUrl: string } | null {
-  const trimmed = value.trim();
-  if (trimmed.startsWith("@")) return null;
+async function scheduled(_: ScheduledController, env: Bindings) {
+  const current = await ensureCurrentWeek(env.DB);
+  await refreshWeekStatuses(env.DB);
+  await recalculateWeekRanks(env.DB, String(current.id));
+}
 
+function splitCsv(value: string) {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+function cleanText(value: string | null | undefined, maxLength: number) {
+  const cleaned = (value ?? "").replace(/\s+/g, " ").trim();
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 1).trim()}...` : cleaned;
+}
+
+function cleanOptionalHandle(value?: string) {
+  const cleaned = value?.trim().replace(/^@/, "");
+  return cleaned || null;
+}
+
+function sanitizeHttpsUrl(value?: string | null) {
+  if (!value) return null;
   try {
-    const url = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
-    const host = url.hostname.replace(/^www\./, "").toLowerCase();
-    const parts = url.pathname.split("/").filter(Boolean);
-    if (host === "instagram.com" && parts[0]) {
-      const username = normalizeUsername(parts[0]);
-      return username ? { platform: "instagram", username, normalizedUsername: username, profileUrl: `https://www.instagram.com/${username}/` } : null;
-    }
-    if (host === "tiktok.com" && parts[0]?.startsWith("@")) {
-      const username = normalizeUsername(parts[0].slice(1));
-      return username ? { platform: "tiktok", username, normalizedUsername: username, profileUrl: `https://www.tiktok.com/@${username}` } : null;
-    }
-    if ((host === "x.com" || host === "twitter.com") && parts[0]) {
-      const username = normalizeUsername(parts[0]);
-      return username ? { platform: "x", username, normalizedUsername: username, profileUrl: `https://x.com/${username}` } : null;
-    }
-    if ((host === "facebook.com" || host === "fb.com") && parts[0]) {
-      const username = normalizeUsername(parts[0]);
-      if (!username || ["profile.php", "share", "story.php", "watch", "reel", "photo"].includes(username)) return null;
-      return { platform: "facebook", username, normalizedUsername: username, profileUrl: `https://www.facebook.com/${username}` };
-    }
-    if ((host === "youtube.com" || host === "m.youtube.com") && parts[0]) {
-      if (parts[0].startsWith("@")) {
-        const username = normalizeUsername(parts[0].slice(1));
-        return username ? { platform: "youtube", username, normalizedUsername: username, profileUrl: `https://www.youtube.com/@${username}` } : null;
-      }
-      if (["channel", "c", "user"].includes(parts[0]) && parts[1]) {
-        const username = normalizeUsername(parts[1]);
-        return username ? { platform: "youtube", username, normalizedUsername: username, profileUrl: `https://www.youtube.com/${parts[0]}/${username}` } : null;
-      }
-    }
-    if ((host === "threads.net" || host === "threads.com") && parts[0]) {
-      const username = normalizeUsername(parts[0].replace(/^@/, ""));
-      return username ? { platform: "threads", username, normalizedUsername: username, profileUrl: `https://www.threads.net/@${username}` } : null;
-    }
-    if (host === "reddit.com" && parts[0] && parts[1] && ["user", "u"].includes(parts[0])) {
-      const username = normalizeUsername(parts[1]);
-      return username ? { platform: "reddit", username, normalizedUsername: username, profileUrl: `https://www.reddit.com/user/${username}` } : null;
-    }
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.toString() : null;
   } catch {
     return null;
   }
-  return null;
 }
 
-async function fetchPublicProfile(parsed: { platform: Platform; username: string; profileUrl: string }) {
-  const seed = Math.abs([...parsed.username].reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) | 0, 7));
-  const metadata = await fetchProfileMetadata(parsed);
-  return {
-    displayName: metadata.displayName ?? displayNameFromUsername(parsed.username),
-    bio: metadata.bio ?? `Public ${parsed.platform} profile. Live scraping adapter can fill this from approved host metadata.`,
-    avatarUrl: metadata.avatarUrl,
-    followersCount: 1200 + (seed % 900000),
-    followingCount: 80 + (seed % 1200),
-    postsCount: 12 + (seed % 5000),
-    isVerified: seed % 5 === 0
-  };
+function normalizeUrl(url: URL) {
+  url.hash = "";
+  url.searchParams.sort();
+  return url.toString().replace(/\/$/, "").toLowerCase();
 }
 
-async function fetchProfileMetadata(parsed: { platform: Platform; username: string; profileUrl: string }): Promise<ProfileMetadata> {
-  if (parsed.platform === "tiktok") {
-    const oembed = await fetchTikTokOEmbed(parsed.profileUrl);
-    if (oembed.displayName || oembed.bio || oembed.avatarUrl) return oembed;
-  }
-  try {
-    const url = new URL(parsed.profileUrl);
-    if (url.protocol !== "https:" || !isAllowedProfileHost(parsed.platform, url.hostname)) return {};
-    const response = await fetch(url.toString(), {
-      headers: {
-        "Accept": "text/html,application/xhtml+xml",
-        "User-Agent": "OutbidSocialBot/1.0 (+https://outbidsocial.com)"
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(4500)
-    });
-    if (!response.ok) return {};
-    const contentType = response.headers.get("content-type") ?? "";
-    if (!contentType.toLowerCase().includes("text/html")) return {};
-    const html = (await response.text()).slice(0, 120000);
-    const title = firstNonEmpty(
-      metaContent(html, "property", "og:title"),
-      metaContent(html, "name", "twitter:title"),
-      titleContent(html)
-    );
-    const description = firstNonEmpty(
-      metaContent(html, "property", "og:description"),
-      metaContent(html, "name", "description"),
-      metaContent(html, "name", "twitter:description")
-    );
-    const image = firstNonEmpty(
-      metaContent(html, "property", "og:image"),
-      metaContent(html, "name", "twitter:image")
-    );
-    return {
-      displayName: cleanDisplayName(parsed.platform, parsed.username, title),
-      bio: cleanText(description, 220),
-      avatarUrl: sanitizeAvatarUrl(image ?? undefined)
-    };
-  } catch {
-    return {};
-  }
+function slugify(value: string) {
+  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || `product-${Date.now()}`;
 }
 
-async function fetchTikTokOEmbed(profileUrl: string): Promise<ProfileMetadata> {
-  try {
-    const url = `https://www.tiktok.com/oembed?url=${encodeURIComponent(profileUrl)}`;
-    const response = await fetch(url, {
-      headers: {
-        "Accept": "application/json",
-        "User-Agent": "OutbidSocialBot/1.0 (+https://outbidsocial.com)"
-      },
-      signal: AbortSignal.timeout(4500)
-    });
-    if (!response.ok) return {};
-    const payload = await response.json<{
-      author_name?: string;
-      title?: string;
-      thumbnail_url?: string;
-    }>();
-    return {
-      displayName: cleanText(payload.author_name, 80),
-      bio: cleanText(payload.title, 220),
-      avatarUrl: sanitizeAvatarUrl(payload.thumbnail_url)
-    };
-  } catch {
-    return {};
-  }
+function readableNameFromUrl(url: URL) {
+  const host = url.hostname.replace(/^www\./, "");
+  return host.split(".")[0].replace(/[-_]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function isAllowedProfileHost(platform: Platform, hostname: string) {
-  const host = hostname.replace(/^www\./, "").toLowerCase();
-  const allowed: Record<Platform, string[]> = {
-    instagram: ["instagram.com"],
-    tiktok: ["tiktok.com"],
-    x: ["x.com", "twitter.com"],
-    facebook: ["facebook.com", "fb.com"],
-    youtube: ["youtube.com", "m.youtube.com"],
-    threads: ["threads.net", "threads.com"],
-    reddit: ["reddit.com"]
-  };
-  return allowed[platform].includes(host);
+function faviconUrl(url: URL) {
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.hostname)}&sz=128`;
+}
+
+function inferProductType(url: URL): ProductType {
+  const host = url.hostname.replace(/^www\./, "").toLowerCase();
+  return host === "apps.apple.com" || host === "play.google.com" ? "Mobile App" : "Website";
+}
+
+function inferAppPlatforms(url: URL) {
+  const host = url.hostname.replace(/^www\./, "").toLowerCase();
+  if (host === "apps.apple.com") return ["iOS"];
+  if (host === "play.google.com") return ["Android"];
+  return ["iOS", "Android"];
+}
+
+function placementLabel(value: PlacementType) {
+  return value === "featured" ? "Featured Listing" : "Standard Listing";
+}
+
+function withRequestId(value: string, requestId: string) {
+  const url = new URL(value);
+  url.searchParams.set("request_id", requestId);
+  return url.toString();
+}
+
+function isEmail(value: string | undefined) {
+  return Boolean(value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()));
+}
+
+function stringMeta(metadata: Record<string, unknown> | undefined, key: string) {
+  const value = metadata?.[key];
+  return typeof value === "string" ? value : null;
+}
+
+function firstNonEmpty(...values: Array<string | null | undefined>) {
+  return values.find((value) => value && value.trim())?.trim() ?? null;
 }
 
 function metaContent(html: string, attr: "property" | "name", key: string) {
@@ -823,45 +695,32 @@ function metaContent(html: string, attr: "property" | "name", key: string) {
   return null;
 }
 
+function linkHref(html: string, rel: string) {
+  const escaped = rel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regexes = [
+    new RegExp(`<link[^>]+rel=["'][^"']*${escaped}[^"']*["'][^>]+href=["']([^"']*)["'][^>]*>`, "i"),
+    new RegExp(`<link[^>]+href=["']([^"']*)["'][^>]+rel=["'][^"']*${escaped}[^"']*["'][^>]*>`, "i")
+  ];
+  for (const regex of regexes) {
+    const match = html.match(regex);
+    if (match?.[1]) return decodeHtml(match[1]);
+  }
+  return null;
+}
+
 function titleContent(html: string) {
   const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   return match?.[1] ? decodeHtml(match[1]) : null;
 }
 
-function cleanDisplayName(platform: Platform, username: string, title: string | null) {
-  const cleaned = cleanText(title, 80);
-  if (!cleaned) return null;
-  const withoutPlatform = cleaned
-    .replace(/\s*\|\s*TikTok.*$/i, "")
-    .replace(/\s*•\s*Instagram.*$/i, "")
-    .replace(/\s*\|\s*Instagram.*$/i, "")
-    .replace(/\s*\/\s*X\s*$/i, "")
-    .replace(/\s*\|\s*Facebook.*$/i, "")
-    .replace(/\s*-\s*YouTube\s*$/i, "")
-    .replace(/\s*\|\s*Reddit.*$/i, "")
-    .trim();
-  const withoutHandle = withoutPlatform
-    .replace(new RegExp(`\\s*\\(@${escapeRegExp(username)}\\).*$`, "i"), "")
-    .replace(new RegExp(`\\s*@${escapeRegExp(username)}.*$`, "i"), "")
-    .trim();
-  const displayName = withoutHandle || withoutPlatform;
-  if (!displayName || displayName.toLowerCase() === username.toLowerCase()) return null;
-  return platform === "instagram" ? displayName.toUpperCase() : displayName;
-}
-
-function displayNameFromUsername(username: string) {
-  return username.replace(/[._-]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
-function firstNonEmpty(...values: Array<string | null | undefined>) {
-  return values.find((value) => value && value.trim())?.trim() ?? null;
-}
-
-function cleanText(value: string | null | undefined, maxLength: number) {
+function absolutizeUrl(value: string | null | undefined, base: URL) {
   if (!value) return null;
-  const cleaned = value.replace(/\s+/g, " ").trim();
-  if (!cleaned) return null;
-  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 1).trim()}...` : cleaned;
+  try {
+    const url = new URL(value, base);
+    return url.protocol === "https:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 function decodeHtml(value: string) {
@@ -873,39 +732,8 @@ function decodeHtml(value: string) {
     .replace(/&gt;/g, ">");
 }
 
-function escapeRegExp(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function sanitizeAvatarUrl(value?: string) {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:") return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-
-function fallbackAvatar(username: string) {
-  const bgs = ["#FCE7F3", "#E0F2FE", "#DCFCE7", "#FEF3C7", "#EDE9FE", "#FFEDD5", "#CCFBF1", "#F1F5F9"];
-  const marks = ["C", "D", "P", "B", "F", "R", "K", "T", "L", "G", "M", "P"];
-  const seed = Math.abs([...username].reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) | 0, 7));
-  return { bg: bgs[seed % bgs.length], emoji: marks[seed % marks.length] };
-}
-
-function normalizeUsername(username: string) {
-  return username.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9._-]/g, "");
-}
-
-function numberEnv(value: string | undefined, fallback: number) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
 function isUuid(value: string) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
 async function sha256(value: string) {
@@ -913,43 +741,12 @@ async function sha256(value: string) {
   return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function verifyPayPalWebhook(env: Bindings, request: Request, rawBody: string) {
-  void request;
-  void rawBody;
-  if (!env.PAYPAL_WEBHOOK_ID) return false;
-  return false;
-}
-
 async function verifyCreemWebhook(env: Bindings, request: Request, rawBody: string) {
   if (!env.CREEM_WEBHOOK_SECRET) return false;
   const signature = request.headers.get("creem-signature");
   if (!signature) return false;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.CREEM_WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const expected = hexToBytes(signature);
-  return crypto.subtle.verify("HMAC", key, expected, new TextEncoder().encode(rawBody));
-}
-
-async function verifyCreemRedirectSignature(params: Record<string, string | null | undefined>, apiKey: string) {
-  const signature = params.signature;
-  if (!signature) return false;
-  const signedPayload = Object.keys(params)
-    .filter((key) => key !== "signature")
-    .filter((key) => params[key] !== null && params[key] !== undefined && params[key] !== "" && params[key] !== "null")
-    .sort()
-    .map((key) => `${key}=${params[key]}`)
-    .join("&");
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(apiKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signedPayload));
-  return timingSafeEqual(hexToBytes(signature), new Uint8Array(digest));
-}
-
-function timingSafeEqual(a: Uint8Array, b: Uint8Array) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let index = 0; index < a.length; index += 1) {
-    diff |= a[index] ^ b[index];
-  }
-  return diff === 0;
+  return crypto.subtle.verify("HMAC", key, hexToBytes(signature), new TextEncoder().encode(rawBody));
 }
 
 function hexToBytes(hex: string) {
@@ -957,4 +754,29 @@ function hexToBytes(hex: string) {
   return new Uint8Array(clean.match(/.{1,2}/g)?.map((byte) => Number.parseInt(byte, 16)) ?? []);
 }
 
-export default app;
+function listingConfirmationEmail(input: { productName: string; expiresAt: string; supportEmail: string }) {
+  return {
+    subject: `Your OutbidProduct listing is active: ${input.productName}`,
+    text: [
+      `Your weekly product listing for ${input.productName} is now active.`,
+      `Your listing and placement rights continue until ${input.expiresAt}.`,
+      "Payments cover product listing and placement only. We do not guarantee clicks, traffic, downloads, sales, or conversions.",
+      `Support: ${input.supportEmail}`
+    ].join("\n\n")
+  };
+}
+
+async function sendConfirmationEmail(input: { emailApiKey: string | null; from: string; to: string; productName: string; expiresAt: string; supportEmail: string }) {
+  const message = listingConfirmationEmail(input);
+  if (!input.emailApiKey) return;
+  void input.from;
+  void input.to;
+  void message;
+  // Provider-specific email transport is intentionally isolated here.
+  // Wire EMAIL_API_KEY to the selected email API before enabling outbound sends.
+}
+
+export default {
+  fetch: app.fetch,
+  scheduled
+};

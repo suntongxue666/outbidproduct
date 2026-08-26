@@ -3,298 +3,245 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
   ArrowRight,
-  CheckCircle2,
-  CircleDollarSign,
+  CalendarDays,
   ExternalLink,
-  Instagram,
   Layers3,
   Link2,
   Moon,
+  CircleDollarSign,
   ShieldCheck,
+  Sparkles,
   Sun,
-  Triangle,
-  Trophy,
-  UserRound,
-  X
+  UserRound
 } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
 import "./styles.css";
 
-type Platform = "instagram" | "tiktok" | "x" | "facebook" | "youtube" | "threads" | "reddit";
-type GroupStatus = "warming" | "open" | "full";
+type WeekStatus = "open" | "closed" | "archived";
+type PlacementType = "standard" | "featured";
+type ProductType = "Website" | "Web App" | "Mobile App" | "AI Tool" | "SaaS" | "Developer Tool";
 
-type Profile = {
+type ProductListing = {
   id: string;
   ownerId: string;
-  groupNumber: number;
-  platform: Platform;
-  username: string;
-  displayName: string;
-  bio: string;
-  profileUrl: string;
-  avatarUrl?: string;
-  fallbackBg: string;
-  fallbackEmoji: string;
-  followers: number;
-  following: number;
-  posts: number;
-  isVerified: boolean;
-  totalBidCents: number;
-  bidReachedAt: string;
+  weekSlug: string;
+  productName: string;
+  slug: string;
+  url: string;
+  shortDescription: string;
+  fullDescription: string;
+  logoUrl?: string;
+  screenshots: string[];
+  productType: ProductType;
+  category: string;
+  platforms: string[];
+  pricingModel: string;
+  makerName: string;
+  makerXHandle?: string;
+  contactEmail: string;
+  launchDate?: string;
+  placementType: PlacementType;
+  paidAmountCents: number;
+  currency: string;
+  rank: number;
+  paidAt: string;
   clicks: number;
 };
 
-type BidGroup = {
-  number: number;
-  status: GroupStatus;
-  visibleMinMembers: number;
-  maxMembers: number;
-  profiles: Profile[];
-};
-
-type Preview = {
-  platform: Platform;
-  username: string;
-  profileUrl: string;
-  displayName: string;
-  bio: string;
-  avatarUrl?: string;
-  followers: number;
-  following: number;
-  posts: number;
-  isVerified: boolean;
-};
-
-type ApiGroupRow = {
-  group_number: number;
-  status: GroupStatus;
-  max_members: number;
-  visible_min_members: number;
-};
-
-type ApiProfileRow = {
+type ProductWeek = {
   id: string;
-  owner_id?: string;
-  platform: Platform;
-  username: string;
-  display_name?: string | null;
-  bio?: string | null;
-  profile_url: string;
-  avatar_url?: string | null;
-  fallback_avatar_bg?: string | null;
-  fallback_avatar_emoji?: string | null;
-  followers_count?: number | null;
-  following_count?: number | null;
-  posts_count?: number | null;
-  is_verified?: number | boolean | null;
-  total_bid_cents: number;
-  bid_reached_at: string;
+  slug: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  status: WeekStatus;
+  listings: ProductListing[];
+};
+
+type ProductDraft = {
+  productName: string;
+  url: string;
+  shortDescription: string;
+  fullDescription: string;
+  logoUrl: string;
+  screenshots: string;
+  productType: ProductType;
+  category: string;
+  platforms: string;
+  pricingModel: string;
+  makerName: string;
+  makerXHandle: string;
+  contactEmail: string;
+  launchDate: string;
+  placementType: PlacementType;
+};
+
+type ApiWeekRow = {
+  id: string;
+  slug: string;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  status: WeekStatus;
+};
+
+type ApiListingRow = {
+  id: string;
+  owner_id?: string | null;
+  week_slug: string;
+  product_name: string;
+  product_slug: string;
+  product_url: string;
+  short_description?: string | null;
+  full_description?: string | null;
+  logo_url?: string | null;
+  screenshots_json?: string | null;
+  product_type: ProductType;
+  category?: string | null;
+  platforms_json?: string | null;
+  pricing_model?: string | null;
+  maker_name?: string | null;
+  maker_x_handle?: string | null;
+  contact_email?: string | null;
+  launch_date?: string | null;
+  placement_type: PlacementType;
+  paid_amount: number;
+  currency: string;
+  rank?: number | null;
+  paid_at?: string | null;
+  created_at: string;
   clicks?: number | null;
 };
 
 const currentOwnerId = getOrSetOwnerId();
-const minimumBidCents = 100;
+const standardListingCents = 1900;
+const featuredListingCents = 7900;
 const minIncrementCents = 100;
-const openNextGroupAt = 70;
-const maxGroupSize = 100;
-const visibleMinMembers = 10;
-const fallbackBgs = ["#FCE7F3", "#E0F2FE", "#DCFCE7", "#FEF3C7", "#EDE9FE", "#FFEDD5", "#CCFBF1", "#F1F5F9"];
-const fallbackEmojis = ["cat", "dog", "panda", "bear", "fox", "rabbit", "koala", "tiger", "lion", "frog", "monkey", "pig"];
 
-const seedProfiles: Profile[] = [
-  {
-    id: "p1",
-    ownerId: "seed",
-    groupNumber: 1,
-    platform: "x",
-    username: "elonmusk",
-    displayName: "Elon Musk",
-    bio: "Founder, builder, and public voice across technology, space, AI, and electric vehicles.",
-    profileUrl: "https://x.com/elonmusk",
-    fallbackBg: "#EDE9FE",
-    fallbackEmoji: "fox",
-    followers: 220000000,
-    following: 1200,
-    posts: 78000,
-    isVerified: true,
-    totalBidCents: 100,
-    bidReachedAt: "2026-08-23T02:10:00.000Z",
-    clicks: 84
-  },
-  {
-    id: "p2",
-    ownerId: "seed",
-    groupNumber: 1,
-    platform: "instagram",
-    username: "cristiano",
-    displayName: "Cristiano Ronaldo",
-    bio: "Footballer, creator, and global sports personality.",
-    profileUrl: "https://www.instagram.com/cristiano/",
-    fallbackBg: "#FEF3C7",
-    fallbackEmoji: "lion",
-    followers: 650000000,
-    following: 600,
-    posts: 3900,
-    isVerified: true,
-    totalBidCents: 100,
-    bidReachedAt: "2026-08-23T03:15:00.000Z",
-    clicks: 121
-  },
-  {
-    id: "p3",
-    ownerId: "seed",
-    groupNumber: 1,
-    platform: "tiktok",
-    username: "shou.time",
-    displayName: "Shou Zi Chew",
-    bio: "TikTok CEO sharing moments from product, culture, and the global creator community.",
-    profileUrl: "https://www.tiktok.com/@shou.time",
-    fallbackBg: "#DCFCE7",
-    fallbackEmoji: "panda",
-    followers: 1200000,
-    following: 120,
-    posts: 90,
-    isVerified: true,
-    totalBidCents: 100,
-    bidReachedAt: "2026-08-23T05:28:00.000Z",
-    clicks: 36
-  }
-];
+const emptyDraft: ProductDraft = {
+  productName: "",
+  url: "",
+  shortDescription: "",
+  fullDescription: "",
+  logoUrl: "",
+  screenshots: "",
+  productType: "Website",
+  category: "Website",
+  platforms: "Web",
+  pricingModel: "Unknown",
+  makerName: "Submitted via URL",
+  makerXHandle: "",
+  contactEmail: "support@outbidproduct.lol",
+  launchDate: "",
+  placementType: "standard"
+};
+
+const seedWeeks: ProductWeek[] = createSeedWeeks();
 
 function App() {
-  const [groups, setGroups] = useState<BidGroup[]>(() => loadGroups());
-  const [activeGroup, setActiveGroup] = useState(() => stableInitialGroup(loadGroups()));
-  const [onlineCount] = useState(() => randomOnlineCount());
-  const [profileInput, setProfileInput] = useState("");
-  const [bidDollars, setBidDollars] = useState("25");
-  const [avatarOverride, setAvatarOverride] = useState("");
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null);
+  const [weeks, setWeeks] = useState<ProductWeek[]>(() => loadWeeks());
+  const [activeWeekSlug, setActiveWeekSlug] = useState(() => currentWeekSlug());
+  const [draft, setDraft] = useState<ProductDraft>(emptyDraft);
   const [claimTargetRank, setClaimTargetRank] = useState(1);
-  const [notice, setNotice] = useState("Free launch mode is open. Submit a supported social profile URL and your listing will publish instantly.");
+  const [claimAmountCents, setClaimAmountCents] = useState(100);
+  const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState("Submit a website or app URL. OutbidProduct will fetch its title, description, and icon for the weekly list.");
 
-  const selectedGroup = groups.find((group) => group.number === activeGroup) ?? groups[0];
-  const rankedProfiles = useMemo(() => rankProfiles(selectedGroup.profiles), [selectedGroup]);
-  const minimumClaimCents = Math.max(minimumBidCents, (rankedProfiles[0]?.totalBidCents ?? 0) + minIncrementCents);
-  const champions = useMemo(
-    () => groups.map((group) => ({ group, champion: rankProfiles(group.profiles)[0] })).filter((item) => item.champion),
-    [groups]
+  const activeWeek = weeks.find((week) => week.slug === activeWeekSlug) ?? weeks[0];
+  const rankedListings = useMemo(() => rankListings(activeWeek.listings), [activeWeek]);
+  const myListings = useMemo(
+    () => weeks.flatMap((week) => week.listings.map((listing) => ({ week, listing }))).filter(({ listing }) => listing.ownerId === currentOwnerId),
+    [weeks]
   );
-  const mine = useMemo(
-    () =>
-      groups
-        .flatMap((group) => rankProfiles(group.profiles).map((profile, index) => ({ profile, rank: index + 1 })))
-        .filter(({ profile }) => profile.ownerId === currentOwnerId),
-    [groups]
-  );
+  const currentWeek = weeks.find((week) => week.slug === currentWeekSlug()) ?? activeWeek;
+  const minimumClaimCents = Math.max(100, (rankedListings[0]?.paidAmountCents ?? 0) + minIncrementCents);
 
   useEffect(() => {
-    if (!selectedClaimId) setBidDollars(formatDollarsForInput(minimumClaimCents));
-  }, [minimumClaimCents, selectedClaimId]);
+    setClaimAmountCents((current) => Math.max(current, minimumClaimCents));
+  }, [minimumClaimCents]);
 
   useEffect(() => {
     let cancelled = false;
-    async function loadRemoteRankings() {
+    async function loadRemoteWeeks() {
       try {
-        const remote = await fetchRemoteGroups(groups);
+        const remote = await fetchRemoteWeeks();
         if (!cancelled && remote.length) {
-          setGroups((current) => mergeRemoteGroups(current, remote));
+          setWeeks((current) => mergeRemoteWeeks(current, remote));
         }
       } catch {
-        // The local seed board remains usable if the Worker API is unavailable.
+        // Local seed data keeps the directory readable while the Worker is unavailable.
       }
     }
-    loadRemoteRankings();
-    const timer = window.setInterval(loadRemoteRankings, 8000);
+    loadRemoteWeeks();
+    const timer = window.setInterval(loadRemoteWeeks, 10000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
   }, []);
 
-  function handlePreview() {
-    const parsed = parseProfileInput(profileInput);
-    if (!parsed) {
-      setNotice("Please enter a valid Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, or Reddit profile URL.");
-      setPreview(null);
-      return;
-    }
-    const existing = groups.flatMap((group) => group.profiles).find((profile) => profile.platform === parsed.platform && normalizeUsername(profile.username) === parsed.username);
-    if (existing) {
-      setNotice("This profile is already listed. Please submit a different social profile URL.");
-      setPreview(null);
-      return;
-    }
-    if (!selectedClaimId) setClaimTargetRank(1);
-    setPreview(fakePreview(parsed.platform, parsed.username, parsed.profileUrl));
-    setNotice("Profile preview is ready. Free launch mode will publish it instantly after you click Outbid.");
+  function updateDraft<K extends keyof ProductDraft>(key: K, value: ProductDraft[K]) {
+    setDraft((current) => ({ ...current, [key]: value }));
   }
 
-  async function handlePay() {
-    let paymentPreview = preview;
-    if (!paymentPreview) {
-      const parsed = parseProfileInput(profileInput);
-      if (!parsed) {
-        setNotice("Please enter a valid Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, or Reddit profile URL.");
-        return;
-      }
-      const existing = groups.flatMap((group) => group.profiles).find((profile) => profile.platform === parsed.platform && normalizeUsername(profile.username) === parsed.username);
-      if (existing) {
-        setNotice("This profile is already listed. Please submit a different social profile URL.");
-        return;
-      }
-      paymentPreview = fakePreview(parsed.platform, parsed.username, parsed.profileUrl);
-      if (!selectedClaimId) setClaimTargetRank(1);
-      setPreview(paymentPreview);
-      setNotice("Profile preview is ready. Free launch mode will publish it instantly after you click Outbid.");
-    }
-    const bidCents = Math.round(Number(bidDollars) * 100);
-    if (!Number.isFinite(bidCents) || bidCents < minimumBidCents) {
-      setNotice("首次出价最低为 $1，金额会以整数美分存储。");
+  async function handleSubmitProduct() {
+    const parsedUrl = parseProductUrl(draft.url);
+    if (!parsedUrl) {
+      setNotice("Please enter a valid public product or app URL.");
       return;
     }
+    await addListingFromUrl(parsedUrl, "Product added to the weekly list from URL metadata.");
+  }
 
-    try {
-      const response = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          input: paymentPreview.profileUrl,
-          amountCents: bidCents,
-          currency: "USD",
-          paymentProvider: "free",
-          avatarUrl: avatarOverride || undefined
-        })
+  async function addLocalDemoListing() {
+    const parsedUrl = parseProductUrl(draft.url);
+    if (!parsedUrl) {
+      setNotice("Please enter a valid public product or app URL.");
+      return;
+    }
+    await addListingFromUrl(parsedUrl, "Local preview listing added from URL metadata.");
+  }
+
+  async function addListingFromUrl(parsedUrl: URL, successMessage: string) {
+    const preview = await previewProductUrl(parsedUrl);
+    const listing = draftToListing({ ...draft, ...preview }, parsedUrl.toString(), currentWeek.slug, claimAmountCents);
+    const existingListing = currentWeek.listings.find((item) => normalizeProductUrl(item.url) === normalizeProductUrl(parsedUrl.toString()));
+    setWeeks((current) => {
+      const updated = current.map((week) => {
+        if (week.slug !== currentWeek.slug) return week;
+        if (!existingListing) return { ...week, listings: rankListings([listing, ...week.listings]) };
+        return {
+          ...week,
+          listings: rankListings(week.listings.map((item) => (
+            item.id === existingListing.id
+              ? {
+                  ...item,
+                  productName: listing.productName,
+                  slug: listing.slug,
+                  shortDescription: listing.shortDescription,
+                  fullDescription: listing.fullDescription,
+                  logoUrl: listing.logoUrl,
+                  paidAmountCents: listing.paidAmountCents,
+                  paidAt: new Date().toISOString()
+                }
+              : item
+          )))
+        };
       });
-      const payload = (await response.json()) as { error?: string; minimumRequiredCents?: number; status?: string };
-      if (!response.ok || payload.status !== "paid") {
-        if (payload.minimumRequiredCents) setBidDollars(formatDollarsForInput(payload.minimumRequiredCents));
-        setNotice(payload.error ?? "Free listing could not be published. Please try again.");
-        return;
-      }
-      const remote = await fetchRemoteGroups(groups);
-      if (remote.length) {
-        setGroups((current) => mergeRemoteGroups(current, remote));
-      }
-      setProfileInput("");
-      setPreview(null);
-      setAvatarOverride("");
-      setSelectedClaimId(null);
-      setClaimTargetRank(1);
-      setNotice("Success. Your free listing is live on the leaderboard.");
-      return;
-    } catch {
-      setNotice("Worker API is unavailable. Please try again after the site connection recovers.");
-      return;
-    }
+      persistWeeks(updated);
+      return updated;
+    });
+    setDraft(emptyDraft);
+    setActiveWeekSlug(currentWeek.slug);
+    setSelectedListingId(existingListing?.id ?? listing.id);
+    setClaimTargetRank(1);
+    setClaimAmountCents(Math.max(100, claimAmountCents + minIncrementCents));
+    setNotice(successMessage);
   }
 
-  function moveGroup(direction: -1 | 1) {
-    const index = groups.findIndex((group) => group.number === activeGroup);
-    const next = groups[(index + direction + groups.length) % groups.length];
-    setActiveGroup(next.number);
-    setSelectedClaimId(null);
-    setClaimTargetRank(1);
+  function moveWeek(direction: -1 | 1) {
+    const index = weeks.findIndex((week) => week.slug === activeWeek.slug);
+    const next = weeks[(index + direction + weeks.length) % weeks.length];
+    setActiveWeekSlug(next.slug);
   }
 
   if (window.location.pathname === "/payment/success" || window.location.pathname === "/payment/cancel") {
@@ -325,65 +272,35 @@ function App() {
       <section className="hero" id="submit">
         <div className="live-pill">
           <span className="online-dot" />
-          <strong>{onlineCount} online</strong>
-          <span>· {groups.reduce((sum, group) => sum + group.profiles.length, 0).toLocaleString()} promoted accounts</span>
-          <span>· GROUP {groupLabel(selectedGroup.number)}</span>
+          <strong>{weekDisplayLabel(weeks, currentWeek)}</strong>
+          <span>{formatDateRange(currentWeek.startsAt, currentWeek.endsAt)}</span>
+          <span>{timeUntil(currentWeek.endsAt)} remaining</span>
         </div>
 
-        <h1>
-          Claim #{claimTargetRank} in GROUP {groupLabel(selectedGroup.number)} for
+        <div className="claim-title">
+          Claim #{claimTargetRank} in {weekDisplayLabel(weeks, currentWeek)} for
           <span className="amount-control">
-            <span className="free-badge amount-free-badge">Free</span>
-            <button className="amount-step" onClick={() => setBidDollars(String(Math.max(1, Number(bidDollars || 0) - 1)))} aria-label="Decrease bid">-</button>
-            <label className="amount-label" aria-label="Bid amount">
-              <span>$</span>
-              <input
-                inputMode="decimal"
-                value={bidDollars}
-                style={{ width: `${Math.max(bidDollars.length || 1, 1)}ch` }}
-                onChange={(event) => setBidDollars(normalizeMoneyInput(event.target.value))}
-              />
-            </label>
-            <button className="amount-step" onClick={() => setBidDollars(String(Number(bidDollars || 0) + 1))} aria-label="Increase bid">+</button>
+            <button className="amount-step" onClick={() => setClaimAmountCents((current) => Math.max(100, current - minIncrementCents))} aria-label="Decrease price">-</button>
+            <strong>{formatMoney(claimAmountCents)}</strong>
+            <button className="amount-step" onClick={() => setClaimAmountCents((current) => current + minIncrementCents)} aria-label="Increase price">+</button>
           </span>
-        </h1>
+        </div>
 
-        <p className="hero-text">
-          New spots start at $1. Choosing less than the #1 amount still puts you on the board at whatever place that amount can take.
+        <p className="hero-text compact">
+          <strong>New spots start at</strong> <strong>$1.</strong> <strong>Rank is what you spent in a week until Wednesday. Each payment counts for a week.</strong>
         </p>
 
-        <div className="claim-box">
+        <section className="claim-box" aria-label="Submit product URL">
           <div className="claim-input">
             <Link2 size={22} />
-            <input value={profileInput} onChange={(event) => {
-              setProfileInput(event.target.value);
-              setSelectedClaimId(null);
-              setClaimTargetRank(1);
-            }} placeholder="Your social profile URL" />
+            <input value={draft.url} onChange={(event) => updateDraft("url", event.target.value)} placeholder="Your product or app URL" />
           </div>
-          <button className={`outbid-action ${profileInput.trim() ? "is-ready" : ""}`} onClick={handlePay}>
-            <span className="free-badge action-free-badge">Free</span>
+          <button className={`outbid-action ${draft.url.trim() ? "is-ready" : ""}`} onClick={handleSubmitProduct} type="button">
             <CircleDollarSign size={20} />
             Outbid
           </button>
-        </div>
+        </section>
 
-        <div className="claim-details">
-          {preview ? (
-            <div className="inline-preview">
-              <Avatar profile={{ ...preview, fallbackBg: "#F1F5F9", fallbackEmoji: "spark" }} />
-              <div>
-                <div className="name-line">
-                  <strong>{preview.displayName}</strong>
-                  {preview.isVerified && <CheckCircle2 size={16} />}
-                </div>
-                <span>@{preview.username} · {platformLabel(preview.platform)}</span>
-              </div>
-            </div>
-          ) : (
-            <span>Already on the list? Enter the same profile URL and up your bid.</span>
-          )}
-        </div>
       </section>
 
       <section className="notice" role="status">
@@ -391,79 +308,65 @@ function App() {
         <span>{notice}</span>
       </section>
 
-      <div className="workspace">
-        <section className="leaderboard" id="leaderboard">
-          <div className="leaderboard-head">
-            <div>
-              <h2>GROUP {groupLabel(selectedGroup.number)}</h2>
-            </div>
-            <div className="group-controls">
-              <button className="icon-button" onClick={() => moveGroup(-1)} aria-label="Previous group"><ArrowLeft size={18} /></button>
-              <div className="group-tabs" aria-label="Choose group">
-                {groups.map((group) => (
-                  <button className={group.number === activeGroup ? "active" : ""} key={group.number} onClick={() => {
-                    setActiveGroup(group.number);
-                    setSelectedClaimId(null);
-                    setClaimTargetRank(1);
-                  }}>
-                    {groupLabel(group.number)}
-                  </button>
-                ))}
-              </div>
-              <button className="icon-button" onClick={() => moveGroup(1)} aria-label="Next group"><ArrowRight size={18} /></button>
-            </div>
+      <section className="directory" id="directory">
+        <div className="directory-head">
+          <div>
+            <p>Directory</p>
+            <h2>{weekDisplayLabel(weeks, activeWeek)}</h2>
+            <span className="week-range">{formatDateRange(activeWeek.startsAt, activeWeek.endsAt)} · {activeWeek.status === "open" ? "Open until Wednesday UTC" : "Historical archive"}</span>
           </div>
+          <div className="week-controls">
+            <button className="icon-button" onClick={() => moveWeek(-1)} aria-label="Previous week"><ArrowLeft size={18} /></button>
+            <div className="week-tabs" aria-label="Week switcher">
+              {weeks.map((week) => (
+                <button className={week.slug === activeWeek.slug ? "active" : ""} key={week.slug} onClick={() => setActiveWeekSlug(week.slug)}>
+                  {weekDisplayLabel(weeks, week)}
+                </button>
+              ))}
+            </div>
+            <button className="icon-button" onClick={() => moveWeek(1)} aria-label="Next week"><ArrowRight size={18} /></button>
+          </div>
+        </div>
 
-          <div className="rank-list">
-            {rankedProfiles.map((profile, index) => (
-              <ProfileRow key={profile.id} profile={profile} rank={index + 1} isSelected={selectedClaimId === profile.id} onVisit={() => recordProfileClick(profile)} onBoost={() => {
-                setSelectedClaimId(profile.id);
-                setClaimTargetRank(Math.max(1, index));
-                setProfileInput("");
-                setPreview(null);
-                setBidDollars(formatDollarsForInput(nextBidToBeat(rankedProfiles, index)));
+        <div className="rank-list">
+          {rankedListings.map((listing, index) => (
+            <ProductRow
+              key={listing.id}
+              listing={{ ...listing, rank: index + 1 }}
+              isSelected={selectedListingId === listing.id}
+              onVisit={() => recordProductClick(listing)}
+              onUpgrade={() => {
+                setDraft((current) => ({ ...current, url: listing.url }));
+                setClaimTargetRank(listing.rank);
+                setClaimAmountCents(listing.paidAmountCents + minIncrementCents);
+                setSelectedListingId(listing.id);
                 document.querySelector("#submit")?.scrollIntoView({ behavior: "smooth" });
-              }} />
-            ))}
-          </div>
-        </section>
-      </div>
-
-      <section className="champions" id="groups" aria-label="Group champions">
-        {champions.map(({ group, champion }) => (
-          <button className="champion" key={group.number} onClick={() => setActiveGroup(group.number)}>
-            <div className="champion-main">
-              <div className="champion-avatar">{firstLetter(champion.displayName || champion.username)}</div>
-              <div>
-                <span>GROUP {groupLabel(group.number)}</span>
-                <strong>{champion.displayName}</strong>
-              </div>
-            </div>
-            <em>{formatMoney(champion.totalBidCents)}</em>
-          </button>
-        ))}
+              }}
+            />
+          ))}
+        </div>
       </section>
 
       <section className="info-section" id="rules">
         <div className="section-title">
           <div>
             <p>Rules</p>
-            <h2>How ranking works</h2>
+            <h2>Clear Weekly Placement</h2>
           </div>
-          <Trophy size={24} />
+          <CalendarDays size={24} />
         </div>
         <div className="rule-grid">
           <article>
-            <strong>Automatic groups</strong>
-            <span>Accounts are assigned to A, B, C and onward automatically after submission. Submitters cannot choose or switch groups.</span>
+            <strong>URL Listing</strong>
+            <span>Submit a public website, product page, app page, service, tool, or online business URL. OutbidProduct displays the fetched title, description, icon, and link.</span>
           </article>
           <article>
-            <strong>Bid order</strong>
-            <span>Each group ranks by the displayed bid amount, then by who reached that amount first. Minimum new listing is $1; each step is $1.</span>
+            <strong>Ranking</strong>
+            <span>Rank is based on what was spent in the current Week. Equal amounts are ordered by the time the amount was recorded.</span>
           </article>
           <article>
-            <strong>Free launch</strong>
-            <span>During free launch mode, Outbid publishes directly after server validation. Duplicate profile URLs are not accepted.</span>
+            <strong>Weekly Cycle</strong>
+            <span>Each week starts on Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC. A new week requires a fresh submission or renewal and does not inherit ranking.</span>
           </article>
         </div>
       </section>
@@ -472,60 +375,61 @@ function App() {
         <div className="section-title">
           <div>
             <p>About</p>
-            <h2>Built for social discovery</h2>
+            <h2>Built for Product Discovery</h2>
           </div>
-          <ShieldCheck size={24} />
+          <Sparkles size={24} />
         </div>
         <p className="about-copy">
-          OutbidSocial is a free launch exposure board for X, Instagram, TikTok, Facebook, YouTube, Threads, and Reddit accounts. Grouped leaderboards prevent a single global #1 from absorbing all attention, while random group exposure keeps newer accounts visible.
+          OutbidProduct is a weekly internet product directory for developers, founders, and makers. It supports websites, web apps, mobile apps, AI tools, SaaS products, and developer tools.
         </p>
       </section>
 
       <section className="my-listings" id="mine">
         <div className="section-title">
           <div>
-            <p>Owner console</p>
+            <p>Maker console</p>
             <h2>My listings</h2>
           </div>
           <UserRound size={24} />
         </div>
-        {mine.length === 0 ? (
+        {myListings.length === 0 ? (
           <div className="empty-state">
             <Layers3 size={24} />
-            <span>Your submitted accounts will appear here for avatar edits and rank checks.</span>
+            <span>Your submitted products will appear here for placement checks and renewal planning.</span>
           </div>
         ) : (
           <div className="mine-grid">
-            {mine.map(({ profile, rank }) => (
-              <article className="mine-card" key={profile.id}>
-                <Avatar profile={profile} />
+            {myListings.map(({ week, listing }) => (
+              <article className="mine-card" key={listing.id}>
+                <ProductLogo listing={listing} />
                 <div>
-                  <strong>{profile.displayName}</strong>
-                  <span>GROUP {groupLabel(profile.groupNumber)} · Rank #{rank}</span>
+                  <strong>{listing.productName}</strong>
+                  <span>{weekDisplayLabel(weeks, week)} · Rank #{listing.rank}</span>
                 </div>
-                <b>{formatMoney(profile.totalBidCents)}</b>
+                <b>{placementLabel(listing.placementType)}</b>
               </article>
             ))}
           </div>
         )}
       </section>
+
       <SiteFooter />
     </main>
   );
 
-  function recordProfileClick(profile: Profile) {
-    setGroups((current) => {
-      const updated = current.map((group) => ({
-        ...group,
-        profiles: group.profiles.map((item) => (item.id === profile.id ? { ...item, clicks: item.clicks + 1 } : item))
+  function recordProductClick(listing: ProductListing) {
+    setWeeks((current) => {
+      const updated = current.map((week) => ({
+        ...week,
+        listings: week.listings.map((item) => (item.id === listing.id ? { ...item, clicks: item.clicks + 1 } : item))
       }));
-      persistGroups(updated);
+      persistWeeks(updated);
       return updated;
     });
 
-    if (profile.ownerId === "seed" || profile.id.startsWith("local-")) return;
-    const body = JSON.stringify({ source: "leaderboard" });
-    const url = `/api/profiles/${profile.id}/click`;
+    if (listing.ownerId === "seed" || listing.id.startsWith("local-")) return;
+    const body = JSON.stringify({ source: "directory" });
+    const url = `/api/listings/${listing.id}/click`;
     if (navigator.sendBeacon) {
       navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
       return;
@@ -534,22 +438,57 @@ function App() {
   }
 }
 
+function ProductRow({ listing, isSelected, onVisit, onUpgrade }: { listing: ProductListing; isSelected: boolean; onVisit: () => void; onUpgrade: () => void }) {
+  return (
+    <article className={`product-row rank-${listing.rank} ${isSelected ? "is-selected" : ""}`}>
+      <a className="product-click-target" href={listing.url} target="_blank" rel="noreferrer" onClick={onVisit} aria-label={`Open ${listing.productName}`}>
+        <div className="rank">#{listing.rank}</div>
+        <ProductLogo listing={listing} />
+        <div className="product-main">
+          <div className="name-line">
+            <strong>{listing.productName}</strong>
+            {listing.placementType === "featured" && <span className="featured-badge">Featured</span>}
+          </div>
+          <p>{listing.shortDescription}</p>
+          <div className="product-meta">
+            <span>{relativeAddedTime(listing.paidAt)}</span>
+            <strong>{listing.clicks.toLocaleString()} clicks</strong>
+          </div>
+        </div>
+      </a>
+      <div className="placement-stack">
+        <strong className="listing-price">$1</strong>
+        <button className="claim-tile" onClick={onUpgrade} aria-label={`Upgrade ${listing.productName}`}>
+          <Sparkles size={20} />
+          <span>Claim</span>
+        </button>
+        <a href={listing.url} target="_blank" rel="noreferrer" onClick={onVisit} aria-label={`Open ${listing.productName}`}><ExternalLink size={16} /></a>
+      </div>
+    </article>
+  );
+}
+
+function ProductLogo({ listing }: { listing: Pick<ProductListing, "productName" | "logoUrl"> }) {
+  if (listing.logoUrl) return <img className="logo" src={listing.logoUrl} alt="" />;
+  return <div className="logo fallback">{firstLetter(listing.productName)}</div>;
+}
+
 function SiteHeader() {
-  const [theme, setTheme] = useState<"light" | "dark">(() => (localStorage.getItem("outbid-social-theme") === "dark" ? "dark" : "light"));
+  const [theme, setTheme] = useState<"light" | "dark">(() => (localStorage.getItem("outbidproduct-theme") === "dark" ? "dark" : "light"));
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("outbid-social-theme", theme);
+    localStorage.setItem("outbidproduct-theme", theme);
   }, [theme]);
 
   return (
     <header className="topbar">
       <a className="brand" href="/">
         <BrandMark />
-        <span>OutbidSocial</span>
+        <span>OutbidProduct</span>
       </a>
       <nav>
-        <a href="/#leaderboard">Leaderboard</a>
+        <a href="/#directory">Directory</a>
         <a href="/rules">Rules</a>
         <a href="/about">About</a>
         <a href="/#mine">My</a>
@@ -567,28 +506,29 @@ function SiteFooter() {
       <div className="footer-brand">
         <a className="brand" href="/">
           <BrandMark />
-          <span>OutbidSocial</span>
+          <span>OutbidProduct</span>
         </a>
-        <p>Paid social discovery, grouped leaderboards, verified one-time bids.</p>
+        <p>Weekly product listings for websites, apps, SaaS, AI tools, and developer tools.</p>
       </div>
       <div className="footer-col">
         <strong>Explore</strong>
         <a href="/">Home</a>
-        <a href="/#leaderboard">Leaderboard</a>
+        <a href="/#directory">Directory</a>
         <a href="/rules">Rules</a>
         <a href="/about">About</a>
         <a href="/sitemap.xml">Sitemap</a>
       </div>
       <div className="footer-col">
         <strong>Contact</strong>
-        <a href="mailto:tiktreeapp@gmail.com">tiktreeapp@gmail.com</a>
+        <a href="mailto:support@outbidproduct.lol">support@outbidproduct.lol</a>
       </div>
       <div className="footer-col">
         <strong>Legal</strong>
         <a href="/terms">Terms of Service</a>
         <a href="/privacy">Privacy Policy</a>
+        <a href="/refund">Refund Policy</a>
       </div>
-      <div className="footer-bottom">© 2026 OutbidSocial. All rights reserved.</div>
+      <div className="footer-bottom">© 2026 OutbidProduct. All rights reserved.</div>
     </footer>
   );
 }
@@ -617,19 +557,10 @@ function PaymentReturnPage({ kind }: { kind: "success" | "cancel" }) {
       return;
     }
     let cancelled = false;
-    let confirmedReturn = false;
     async function checkOrder() {
       try {
-        if (!confirmedReturn && params.get("signature")) {
-          confirmedReturn = true;
-          await fetch(`/api/orders/${requestId}/confirm-creem-return`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(creemReturnParams(params))
-          });
-        }
-        const response = await fetch(`/api/orders/${requestId}/status`);
-        if (!response.ok) throw new Error("Order status unavailable");
+        const response = await fetch(`/api/payments/${requestId}/status`);
+        if (!response.ok) throw new Error("Payment status unavailable");
         const payload = (await response.json()) as { status?: string };
         if (!cancelled) setStatus(payload.status === "paid" ? "paid" : payload.status === "failed" ? "failed" : "pending");
       } catch {
@@ -654,12 +585,12 @@ function PaymentReturnPage({ kind }: { kind: "success" | "cancel" }) {
           : "Payment is being verified";
   const body =
     kind === "cancel"
-      ? "Your checkout was canceled. No ranking change will be made."
+      ? "Your checkout was canceled. No product placement will be activated."
       : status === "paid"
-        ? "Creem confirmed the payment webhook. Your listing or top-up is now eligible for ranking."
+        ? "Creem confirmed the signed payment webhook. Your weekly product listing is now active."
         : status === "missing"
-          ? "The checkout returned without a recognizable order id. Please contact support with your Creem checkout id."
-          : "Creem returned you to OutbidSocial. Rankings update after the signed webhook arrives, which can take a few seconds.";
+          ? "The checkout returned without a recognizable request id. Please contact support with your Creem checkout id."
+          : "OutbidProduct is waiting for the signed Creem webhook. The success page alone does not activate listing rights.";
 
   return (
     <section className="payment-page">
@@ -674,7 +605,7 @@ function PaymentReturnPage({ kind }: { kind: "success" | "cancel" }) {
         </div>
       </div>
       <div className="payment-actions">
-        <a className="outbid-action is-ready" href="/">Back to leaderboard</a>
+        <a className="primary-action" href="/">Back to directory</a>
         <a className="icon-button" href="/#mine" aria-label="My listings"><UserRound size={18} /></a>
       </div>
     </section>
@@ -698,9 +629,7 @@ function StaticPage({ page }: { page: StaticPageContent }) {
         {page.sections.map((section) => (
           <article key={section.title}>
             <h2>{section.title}</h2>
-            {section.body.map((paragraph) => (
-              <p key={paragraph}>{paragraph}</p>
-            ))}
+            {section.body.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
           </article>
         ))}
       </div>
@@ -709,429 +638,442 @@ function StaticPage({ page }: { page: StaticPageContent }) {
 }
 
 function getStaticPage(pathname: string): StaticPageContent | null {
+  const disclaimer = "Payments cover product listing and placement only. We do not guarantee clicks, traffic, downloads, sales, or conversions.";
   const pages: Record<string, StaticPageContent> = {
     "/rules": {
       eyebrow: "Rules",
-      title: "How OutbidSocial Works",
-      intro: "OutbidSocial is a public leaderboard for social profiles. During free launch mode, rank is earned by the displayed bid amount without checkout, grouped automatically so attention is not captured by one global board.",
+      title: "Weekly Listing Rules",
+      intro: "OutbidProduct is a weekly directory for companies, teams, creators, and individuals with a public website, product page, or app store page.",
       sections: [
-        {
-          title: "Ranking",
-          body: [
-            "Each group ranks active listings by displayed bid amount, highest first. If two listings have the same amount, the listing that reached that amount first keeps the higher rank.",
-            "A new listing must meet the current required amount shown on the page. During free launch mode, the amount is still stored as integer cents for ranking continuity, but no checkout is required."
-          ]
-        },
-        {
-          title: "Groups",
-          body: [
-            "Listings are assigned to lettered groups automatically: A, B, C, and onward. Submitters cannot choose their group or move a listing between groups.",
-            "Groups keep exposure fair. Visitors can switch groups, and new groups become publicly visible as they grow."
-          ]
-        },
-        {
-          title: "What You Can List",
-          body: [
-            "You may submit one public profile URL from Instagram, TikTok, X/Twitter, Facebook, YouTube, Threads, or Reddit. Bare @username entries, short links, private profiles, spam, impersonation, illegal content, adult content, and group chat or invite links are not allowed.",
-            "The submitter manages the listing from the same browser session, but submission does not prove ownership of the underlying social account. Verification status is reserved for future account ownership checks."
-          ]
-        },
-        {
-          title: "Free Launch Mode",
-          body: [
-            "While payment review is paused, clicking Outbid publishes a valid listing directly after server-side validation.",
-            "The same platform profile can only be submitted once. Future paid checkout support may reuse the displayed amount and ranking history."
-          ]
-        }
+        { title: "What Can Be Listed", body: ["You can submit a public website, landing page, web app, mobile app store page, AI tool, SaaS product, developer tool, ecommerce page, service page, or other internet product page with a reachable URL.", "The submission flow only needs a URL. OutbidProduct fetches the page title, description, and favicon; app store pages can use the app icon, app name, and subtitle or description when available."] },
+        { title: "Weekly Cycle", body: ["Each listing belongs to one Week. A Week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC, shown publicly as Wednesday through Tuesday.", "When a Week ends, active listings expire and the Week remains available as a historical archive. New Weeks do not inherit prior ranking."] },
+        { title: "Ranking", body: ["Products rank by the amount paid within that Week. If two products have the same amount, the product that reached that amount first ranks higher.", "Clicking Claim selects a product and sets the next suggested amount to that product's amount plus $1."] },
+        { title: "Listing Rights", body: ["Every approved submission receives public directory placement for the current Week with its name, description, icon, and website or app link.", disclaimer] },
+        { title: "Moderation", body: ["We may refuse, pause, or remove inaccessible URLs, malware, scams, impersonation, adult content, illegal content, misleading claims, or pages that do not represent a real website, app, business, product, or service."] }
+      ]
+    },
+    "/pricing": {
+      eyebrow: "Rules",
+      title: "Weekly Listing Rules",
+      intro: "OutbidProduct is a weekly directory for companies, teams, creators, and individuals with a public website, product page, or app store page.",
+      sections: [
+        { title: "What Can Be Listed", body: ["Submit a reachable website, product page, business page, service page, web app, AI tool, SaaS product, developer tool, or App Store / Google Play page."] },
+        { title: "Ranking", body: ["Products rank by the amount paid within the current Week. Equal amounts rank by the time payment is successfully recorded."] },
+        { title: "Weekly Expiration", body: ["Listings run until the next Wednesday at 00:00 UTC. New weeks require a new submission or renewal and do not inherit prior ranking.", disclaimer] }
+      ]
+    },
+    "/faq": {
+      eyebrow: "Rules",
+      title: "Weekly Listing Rules",
+      intro: "OutbidProduct is a weekly directory for companies, teams, creators, and individuals with a public website, product page, or app store page.",
+      sections: [
+        { title: "What can I submit?", body: ["Any company or individual can submit a public URL for a website, product, app, service, tool, or app store page."] },
+        { title: "How are products sorted?", body: ["Products rank by weekly paid amount, then by the time the amount was recorded."] },
+        { title: "What does payment include?", body: ["Payment covers the weekly listing and placement shown on the site.", disclaimer] },
+        { title: "Does my placement renew automatically?", body: ["No. Each payment counts for one Week, ending Wednesday at 00:00 UTC."] }
       ]
     },
     "/about": {
       eyebrow: "About",
-      title: "Built for Social Discovery",
-      intro: "OutbidSocial helps social profiles buy transparent placement without turning the entire site into a single winner-takes-all auction.",
+      title: "Built for Internet Product Discovery",
+      intro: "OutbidProduct is for anyone with a public website, product page, app store page, web app, SaaS product, service, or online business they want listed for the current Week.",
       sections: [
-        {
-          title: "Why Groups",
-          body: [
-            "A single leaderboard tends to over-reward the first few expensive bids. OutbidSocial uses automatic groups so more profiles can receive meaningful exposure while still rewarding higher bids inside each group."
-          ]
-        },
-        {
-          title: "Free Launch",
-          body: [
-            "OutbidSocial is currently open in free launch mode while payment processing is paused. We do not sell subscriptions in the current product."
-          ]
-        },
-        {
-          title: "Contact",
-          body: ["Questions, abuse reports, and listing support: tiktreeapp@gmail.com"]
-        }
+        { title: "Who It Is For", body: ["Companies, agencies, startups, creators, app publishers, SaaS teams, ecommerce operators, local businesses, and individuals can submit a public URL if the page represents a real website, app, product, service, or online business."] },
+        { title: "URL-First Submission", body: ["The product experience starts with one URL. For websites, OutbidProduct reads the page title, meta description, and favicon. For App Store and Google Play URLs, it can use the app name, icon, subtitle, and description when available."] },
+        { title: "Weekly Model", body: ["Each Week begins on Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC. Listings are valid only for that Week, then the Week is archived for browsing."] },
+        { title: "Clear Boundaries", body: ["The site sells listing and placement rights only. It does not sell clicks, downloads, traffic, sales, leads, or conversion outcomes."] },
+        { title: "Contact", body: ["Questions, abuse reports, listing support, and refund requests: support@outbidproduct.lol"] }
       ]
     },
     "/terms": {
       eyebrow: "Legal",
       title: "Terms of Service",
-      intro: "Last updated: August 23, 2026. By accessing or using OutbidSocial, you agree to these Terms.",
+      intro: "Last updated: August 26, 2026. By accessing or using OutbidProduct, you agree to these Terms.",
       sections: [
-        {
-          title: "Service",
-          body: [
-            "OutbidSocial provides a leaderboard for public social media profiles. During free launch mode, listings are ranked inside automatically assigned groups based on the displayed bid amount selected at submission.",
-            "We may modify, pause, remove, or refuse listings that violate these Terms, platform rules, anti-abuse rules, or applicable law."
-          ]
-        },
-        {
-          title: "Free Launch and Future Payments",
-          body: [
-            "Payment processing is currently paused, so valid submissions can be published without checkout.",
-            "The displayed amount is still stored as an integer number of cents for ranking continuity. If payments are re-enabled later, one-time checkout terms may be added before payment is accepted.",
-            "Submitting the same platform profile more than once is not allowed."
-          ]
-        },
-        {
-          title: "Refunds and Disputes",
-          body: [
-            "No payment is collected during free launch mode, so refunds do not apply to free submissions.",
-            "If payment processing is re-enabled later, refund, dispute, chargeback, fraud review, and payment reversal terms may reduce the effective bid, remove a listing, or change ranking."
-          ]
-        },
-        {
-          title: "User Responsibilities",
-          body: [
-            "You are responsible for the profile URL you submit. You may not submit spam, impersonation, adult content, illegal content, malware, misleading content, or private/inaccessible profiles.",
-            "Submitting a URL gives you management rights for the listing in OutbidSocial from the same browser session, but it does not prove that you own the social media account."
-          ]
-        },
-        {
-          title: "Disclaimers",
-          body: [
-            "The service is provided as is. We do not guarantee traffic, clicks, follower growth, sales, uninterrupted availability, or any particular business outcome.",
-            "To the maximum extent permitted by law, OutbidSocial is not liable for indirect, incidental, consequential, or lost-profit damages."
-          ]
-        },
-        {
-          title: "Contact",
-          body: ["For questions about these Terms, contact tiktreeapp@gmail.com."]
-        }
+        { title: "Service", body: ["OutbidProduct provides weekly listing and placement rights for public websites, app pages, product pages, services, tools, and online businesses. The service is available to companies, organizations, teams, creators, and individuals.", "We may review, approve, reject, pause, or remove submissions that violate these Terms or applicable law."] },
+        { title: "Listings and Placement", body: ["A listing runs until the end of the current Week shown before checkout. Each Week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC.", "Rankings may consider amount paid within the Week and successful payment time. Every approved paid submission must receive the listing rights described at checkout."] },
+        { title: "Payments", body: ["The payment success page is informational only. Final listing activation depends on signed provider webhook verification and idempotent server processing.", disclaimer] },
+        { title: "User Responsibilities", body: ["You are responsible for the URL and any product, app, business, service, image, or maker information you submit. Do not submit malware, scams, illegal content, impersonation, misleading claims, adult content, private pages, inaccessible URLs, or pages that do not represent a real website, app, product, service, or online business.", "Submitting a URL does not prove ownership of the underlying website, product, business, or app. We may request clarification or remove a listing when ownership, safety, legality, or authenticity is in question."] },
+        { title: "Limitations", body: ["The service is provided as is. To the maximum extent permitted by law, OutbidProduct is not liable for indirect, incidental, consequential, or lost-profit damages."] },
+        { title: "Contact", body: ["For questions about these Terms, contact support@outbidproduct.lol."] }
       ]
     },
     "/privacy": {
       eyebrow: "Legal",
       title: "Privacy Policy",
-      intro: "Last updated: August 23, 2026. This policy explains what OutbidSocial collects and how we use it.",
+      intro: "Last updated: August 26, 2026. This policy explains what OutbidProduct collects and how we use it.",
       sections: [
-        {
-          title: "Information We Collect",
-          body: [
-            "We create an anonymous owner ID and session cookie so you can manage listings from the same browser. The owner ID is an eight-digit numeric identifier beginning with 10.",
-            "When you submit a profile, we store the platform, username, normalized URL, public profile metadata, avatar choices, group assignment, bid totals, and listing status.",
-            "During free launch mode, we do not collect payment details. If payment processing is re-enabled later, third-party payment processors may collect payment details, and we may store order IDs, checkout IDs, payment status, payer email when provided, webhook event IDs, amounts, refunds, and dispute status."
-          ]
-        },
-        {
-          title: "How We Use Information",
-          body: [
-            "We use information to preview profiles, create listings, update rankings, prevent duplicate submissions, measure activity, and improve the service.",
-            "We may record impressions and clicks to measure listing performance and detect abuse."
-          ]
-        },
-        {
-          title: "Sharing",
-          body: [
-            "We do not sell personal information. We share data only with service providers needed to operate the product, including hosting providers such as Cloudflare, future payment processors if payments are re-enabled, or when required by law.",
-            "Listings are public. Public profile information, rank, group, and bid amount may be visible to visitors."
-          ]
-        },
-        {
-          title: "Security and Retention",
-          body: [
-            "We use reasonable technical measures such as secure cookies, hashed session tokens, server-side validation, and database access controls.",
-            "We retain listing, order, and event records for audit, fraud prevention, abuse handling, accounting where applicable, and legal compliance."
-          ]
-        },
-        {
-          title: "Your Choices",
-          body: [
-            "You can request help with listing management, access, correction, or deletion by contacting us. Some payment and audit records may need to be retained where required by law or platform policy.",
-            "Contact: tiktreeapp@gmail.com."
-          ]
-        }
+        { title: "Information We Collect", body: ["We create an anonymous owner ID and session cookie so you can manage listings from the same browser.", "When you submit a product, we store product name, URL, descriptions, logo, screenshots, product type, category, platforms, pricing model, maker name, optional Maker X handle, contact email, launch date, listing status, payment records, and webhook event IDs."] },
+        { title: "How We Use Information", body: ["We use information to preview products, create listings, process payments, update weekly placement, prevent duplicate submissions, send confirmations, measure activity, and handle support."] },
+        { title: "Sharing", body: ["We do not sell personal information. We share data only with service providers needed to operate the product, such as Cloudflare, Creem, email providers, OAuth providers, and legal or safety reviewers where required.", "Active and historical listings are public. Product details, placement, week, and website links may be visible to visitors."] },
+        { title: "Security and Retention", body: ["We use reasonable technical measures such as secure cookies, hashed session tokens, server-side validation, provider signature verification, idempotent event handling, and database access controls.", "We retain listing, payment, event, and support records for audit, abuse handling, accounting, and legal compliance."] },
+        { title: "Your Choices", body: ["You can request help with listing management, access, correction, or deletion by contacting support@outbidproduct.lol. Some payment and audit records may need to be retained."] }
+      ]
+    },
+    "/refund": {
+      eyebrow: "Legal",
+      title: "Refund Policy",
+      intro: "Last updated: August 26, 2026. OutbidProduct sells weekly product listing and placement rights.",
+      sections: [
+        { title: "Delivered Rights", body: ["A payment covers the specific listing and placement rights shown before checkout through the end of the current week.", disclaimer] },
+        { title: "Eligible Refunds", body: ["You may request a refund if we cannot provide the purchased listing or placement right, if a duplicate payment is confirmed, or if a technical error prevents activation after a verified successful payment."] },
+        { title: "Ineligible Refunds", body: ["Refunds are generally not provided because a listing receives fewer visits than expected, because you change your mind after placement is delivered, or because the current week is close to ending and the remaining time was shown before checkout."] },
+        { title: "How to Request", body: ["Contact support@outbidproduct.lol with your product name, payment email, checkout ID, and request ID. Approved refunds may remove or downgrade the related listing."] }
       ]
     }
   };
   return pages[pathname] ?? null;
 }
 
-function ProfileRow({ profile, rank, isSelected, onVisit, onBoost }: { profile: Profile; rank: number; isSelected: boolean; onVisit: () => void; onBoost: () => void }) {
-  return (
-    <article className={`profile-row ${rank <= 3 ? `top-rank rank-${rank}` : ""}`}>
-      <a className="profile-click-target" href={profile.profileUrl} target="_blank" rel="noreferrer" onClick={onVisit} aria-label={`Open ${profile.displayName}`}>
-        <div className="rank">#{rank}</div>
-        <Avatar profile={profile} />
-        <div className="profile-main">
-          <div className="name-line">
-            <strong>{profile.displayName}</strong>
-            {profile.isVerified && <CheckCircle2 size={16} />}
-            <PlatformIcon platform={profile.platform} />
-          </div>
-          <span>@{profile.username} · {compactNumber(profile.followers)} followers</span>
-          <p>{profile.bio}</p>
-          <div className="profile-meta">
-            <span>{relativeAddedTime(profile.bidReachedAt)}</span>
-            <strong>{profile.clicks.toLocaleString()} clicks</strong>
-          </div>
-        </div>
-      </a>
-      <div className="bid-stack">
-        <strong>{formatMoney(profile.totalBidCents)}</strong>
-        <button className={`claim-tile ${isSelected ? "is-selected" : ""}`} onClick={onBoost} aria-label={`Claim ${profile.displayName}`}>
-          <Triangle size={22} />
-          <span>Claim</span>
-        </button>
-        <div className="qr-tile" aria-label={`QR code for ${profile.displayName}`}>
-          <QRCodeSVG value={profile.profileUrl} size={58} bgColor="transparent" fgColor="#202024" marginSize={1} />
-        </div>
-        <a href={profile.profileUrl} target="_blank" rel="noreferrer" onClick={onVisit} aria-label={`Open ${profile.displayName}`}><ExternalLink size={16} /></a>
-      </div>
-    </article>
+function createSeedWeeks(): ProductWeek[] {
+  const current = currentWeekRange();
+  const previousStart = new Date(current.startsAt);
+  previousStart.setUTCDate(previousStart.getUTCDate() - 7);
+  const previousEnd = new Date(current.endsAt);
+  previousEnd.setUTCDate(previousEnd.getUTCDate() - 7);
+  return [
+    {
+      id: "current",
+      slug: currentWeekSlug(current.startsAt),
+      title: "Current Week",
+      startsAt: current.startsAt.toISOString(),
+      endsAt: current.endsAt.toISOString(),
+      status: "open",
+      listings: [
+        seedListing("p1", "BoltKit", "https://boltkit.dev", "Composable auth, billing, and onboarding primitives for early-stage SaaS teams.", "Developer Tool", "Developer Tools", "featured", 7900, current.startsAt, 1),
+        seedListing("p2", "PromptLayer Studio", "https://promptlayer.com", "A collaborative workspace for testing, versioning, and reviewing AI prompts before release.", "AI Tool", "AI", "featured", 7900, current.startsAt, 2),
+        seedListing("p3", "Shipboard", "https://shipboard.app", "A launch calendar and changelog hub for small product teams shipping in public.", "SaaS", "Productivity", "standard", 1900, current.startsAt, 3)
+      ]
+    },
+    {
+      id: "previous",
+      slug: currentWeekSlug(previousStart),
+      title: `Week of ${formatShortDate(previousStart)}`,
+      startsAt: previousStart.toISOString(),
+      endsAt: previousEnd.toISOString(),
+      status: "archived",
+      listings: [
+        seedListing("p4", "Docsight", "https://docsight.dev", "Search analytics for developer documentation teams.", "Web App", "Developer Tools", "featured", 7900, previousStart, 1),
+        seedListing("p5", "TinyCRM", "https://tinycrm.example", "A focused CRM for solo consultants and boutique agencies.", "SaaS", "Productivity", "standard", 1900, previousStart, 2)
+      ]
+    }
+  ];
+}
+
+function seedListing(id: string, name: string, url: string, shortDescription: string, productType: ProductType, category: string, placementType: PlacementType, paidAmountCents: number, startsAt: Date, rank: number): ProductListing {
+  const host = new URL(url).hostname;
+  const paidAt = new Date(startsAt);
+  paidAt.setUTCHours(13 + rank, 10 + rank, 0, 0);
+  return {
+    id,
+    ownerId: "seed",
+    weekSlug: currentWeekSlug(startsAt),
+    productName: name,
+    slug: slugify(name),
+    url,
+    shortDescription,
+    fullDescription: shortDescription,
+    logoUrl: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`,
+    screenshots: [],
+    productType,
+    category,
+    platforms: ["Web"],
+    pricingModel: rank % 2 === 0 ? "Subscription" : "Freemium",
+    makerName: "OutbidProduct demo",
+    makerXHandle: "",
+    contactEmail: "support@outbidproduct.lol",
+    placementType,
+    paidAmountCents,
+    currency: "USD",
+    rank,
+    paidAt: paidAt.toISOString(),
+    clicks: 0
+  };
+}
+
+function draftToListing(draft: ProductDraft, productUrl: string, weekSlug: string, paidAmountCents: number): ProductListing {
+  return {
+    id: `local-${crypto.randomUUID()}`,
+    ownerId: currentOwnerId,
+    weekSlug,
+    productName: draft.productName.trim(),
+    slug: slugify(draft.productName),
+    url: productUrl,
+    shortDescription: draft.shortDescription.trim(),
+    fullDescription: draft.fullDescription.trim(),
+    logoUrl: sanitizeImageUrl(draft.logoUrl),
+    screenshots: splitCsv(draft.screenshots),
+    productType: draft.productType,
+    category: draft.category,
+    platforms: splitCsv(draft.platforms),
+    pricingModel: draft.pricingModel,
+    makerName: draft.makerName.trim(),
+    makerXHandle: draft.makerXHandle.trim(),
+    contactEmail: draft.contactEmail.trim(),
+    launchDate: draft.launchDate || undefined,
+    placementType: draft.placementType,
+    paidAmountCents,
+    currency: "USD",
+    rank: 999,
+    paidAt: new Date().toISOString(),
+    clicks: 0
+  };
+}
+
+function loadWeeks(): ProductWeek[] {
+  const stored = localStorage.getItem("outbidproduct-weeks-v1");
+  if (stored) {
+    try {
+      const weeks = normalizeStoredWeeks(JSON.parse(stored) as ProductWeek[]);
+      persistWeeks(weeks);
+      return weeks;
+    } catch {
+      localStorage.removeItem("outbidproduct-weeks-v1");
+    }
+  }
+  persistWeeks(seedWeeks);
+  return seedWeeks;
+}
+
+function normalizeStoredWeeks(storedWeeks: ProductWeek[]) {
+  const currentSlug = currentWeekSlug();
+  const freshWeeks = createSeedWeeks();
+  const current = freshWeeks[0];
+  const hasCurrentWednesdayWeek = storedWeeks.some((week) => week.slug === currentSlug && week.startsAt === current.startsAt && week.endsAt === current.endsAt);
+  const weeks = hasCurrentWednesdayWeek ? storedWeeks : [current, ...storedWeeks.filter((week) => week.slug !== currentSlug)];
+  return weeks
+    .map((week) => ({
+      ...week,
+      status: week.slug === currentSlug ? "open" as WeekStatus : week.status === "open" ? "archived" as WeekStatus : week.status,
+      listings: rankListings(week.listings ?? [])
+    }))
+    .sort((a, b) => new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime());
+}
+
+function persistWeeks(weeks: ProductWeek[]) {
+  localStorage.setItem("outbidproduct-weeks-v1", JSON.stringify(weeks));
+}
+
+async function fetchRemoteWeeks() {
+  const weeksResponse = await fetch("/api/weeks");
+  if (!weeksResponse.ok) return [];
+  const weeksPayload = (await weeksResponse.json()) as { weeks?: ApiWeekRow[] };
+  const remoteWeeks = await Promise.all(
+    (weeksPayload.weeks ?? []).map(async (week) => {
+      const response = await fetch(`/api/weeks/${week.slug}`);
+      if (!response.ok) return null;
+      const payload = (await response.json()) as { week: ApiWeekRow; listings?: ApiListingRow[] };
+      return {
+        id: payload.week.id,
+        slug: payload.week.slug,
+        title: payload.week.title,
+        startsAt: payload.week.starts_at,
+        endsAt: payload.week.ends_at,
+        status: payload.week.status,
+        listings: (payload.listings ?? []).map(mapApiListing)
+      } satisfies ProductWeek;
+    })
   );
+  return remoteWeeks.filter((week): week is ProductWeek => Boolean(week));
 }
 
-function Avatar({ profile }: { profile: Pick<Profile, "displayName" | "avatarUrl" | "fallbackBg" | "fallbackEmoji"> }) {
-  if (profile.avatarUrl) return <img className="avatar" src={profile.avatarUrl} alt="" />;
-  return (
-    <div className="avatar fallback" style={{ background: profile.fallbackBg }}>
-      {firstLetter(profile.displayName)}
-    </div>
-  );
+function mergeRemoteWeeks(current: ProductWeek[], remote: ProductWeek[]) {
+  const bySlug = new Map(current.map((week) => [week.slug, week]));
+  for (const week of remote) {
+    const local = bySlug.get(week.slug);
+    const localDrafts = (local?.listings ?? []).filter((listing) => listing.id.startsWith("local-"));
+    bySlug.set(week.slug, { ...week, listings: rankListings([...week.listings, ...localDrafts]) });
+  }
+  return [...bySlug.values()].sort((a, b) => new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime());
 }
 
-function PlatformIcon({ platform }: { platform: Platform }) {
-  if (platform === "instagram") return <Instagram size={16} />;
-  if (platform === "x") return <X size={16} />;
-  if (platform === "tiktok") return <img className="tiktok-icon" src="https://assets.streamlinehq.com/image/private/w_100,h_100,ar_1/f_auto/v1/icons/5/tiktok-icon-uk3om6qh7xlx7ly8eaqwkm.png/tiktok-icon-mqgb2llqxfg0eoy50fgzhe.png?_a=DATAiZAAZAA0" alt="TikTok" />;
-  return <span className={`platform-badge platform-${platform}`}>{platformShortLabel(platform)}</span>;
+function mapApiListing(row: ApiListingRow): ProductListing {
+  return {
+    id: row.id,
+    ownerId: row.owner_id ?? "remote",
+    weekSlug: row.week_slug,
+    productName: row.product_name,
+    slug: row.product_slug,
+    url: row.product_url,
+    shortDescription: row.short_description ?? "",
+    fullDescription: row.full_description ?? row.short_description ?? "",
+    logoUrl: row.logo_url ?? undefined,
+    screenshots: parseJsonList(row.screenshots_json),
+    productType: row.product_type,
+    category: row.category ?? "Developer Tools",
+    platforms: parseJsonList(row.platforms_json),
+    pricingModel: row.pricing_model ?? "Freemium",
+    makerName: row.maker_name ?? "Maker",
+    makerXHandle: row.maker_x_handle ?? undefined,
+    contactEmail: row.contact_email ?? "",
+    launchDate: row.launch_date ?? undefined,
+    placementType: row.placement_type,
+    paidAmountCents: row.paid_amount,
+    currency: row.currency,
+    rank: row.rank ?? 999,
+    paidAt: row.paid_at ?? row.created_at,
+    clicks: row.clicks ?? 0
+  };
 }
 
-function parseProfileInput(value: string): { platform: Platform; username: string; profileUrl: string } | null {
+function rankListings(listings: ProductListing[]) {
+  const placementScore: Record<PlacementType, number> = { featured: 2, standard: 1 };
+  return [...listings]
+    .sort((a, b) => placementScore[b.placementType] - placementScore[a.placementType] || b.paidAmountCents - a.paidAmountCents || new Date(a.paidAt).getTime() - new Date(b.paidAt).getTime() || a.id.localeCompare(b.id))
+    .map((listing, index) => ({ ...listing, rank: index + 1 }));
+}
+
+function currentWeekRange(anchor = new Date()) {
+  const date = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate()));
+  const day = date.getUTCDay();
+  const wednesdayOffset = day >= 3 ? 3 - day : -4 - day;
+  const startsAt = new Date(date);
+  startsAt.setUTCDate(date.getUTCDate() + wednesdayOffset);
+  startsAt.setUTCHours(0, 0, 0, 0);
+  const endsAt = new Date(startsAt);
+  endsAt.setUTCDate(startsAt.getUTCDate() + 7);
+  endsAt.setUTCHours(0, 0, 0, 0);
+  return { startsAt, endsAt };
+}
+
+function currentWeekSlug(anchor = new Date()) {
+  const { startsAt } = currentWeekRange(anchor);
+  return `week-${startsAt.toISOString().slice(0, 10)}`;
+}
+
+function parseProductUrl(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("@")) return null;
-
   try {
     const url = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
-    const host = url.hostname.replace(/^www\./, "").toLowerCase();
-    const parts = url.pathname.split("/").filter(Boolean);
-    if (host === "instagram.com" && parts[0]) {
-      const username = normalizeUsername(parts[0]);
-      return username ? { platform: "instagram", username, profileUrl: `https://www.instagram.com/${username}/` } : null;
-    }
-    if (host === "tiktok.com" && parts[0]?.startsWith("@")) {
-      const username = normalizeUsername(parts[0].slice(1));
-      return username ? { platform: "tiktok", username, profileUrl: `https://www.tiktok.com/@${username}` } : null;
-    }
-    if ((host === "x.com" || host === "twitter.com") && parts[0]) {
-      const username = normalizeUsername(parts[0]);
-      return username ? { platform: "x", username, profileUrl: `https://x.com/${username}` } : null;
-    }
-    if ((host === "facebook.com" || host === "fb.com") && parts[0]) {
-      const username = normalizeUsername(parts[0]);
-      if (!username || ["profile.php", "share", "story.php", "watch", "reel", "photo"].includes(username)) return null;
-      return { platform: "facebook", username, profileUrl: `https://www.facebook.com/${username}` };
-    }
-    if ((host === "youtube.com" || host === "m.youtube.com") && parts[0]) {
-      if (parts[0].startsWith("@")) {
-        const username = normalizeUsername(parts[0].slice(1));
-        return username ? { platform: "youtube", username, profileUrl: `https://www.youtube.com/@${username}` } : null;
-      }
-      if (["channel", "c", "user"].includes(parts[0]) && parts[1]) {
-        const username = normalizeUsername(parts[1]);
-        return username ? { platform: "youtube", username, profileUrl: `https://www.youtube.com/${parts[0]}/${username}` } : null;
-      }
-    }
-    if ((host === "threads.net" || host === "threads.com") && parts[0]) {
-      const username = normalizeUsername(parts[0].replace(/^@/, ""));
-      return username ? { platform: "threads", username, profileUrl: `https://www.threads.net/@${username}` } : null;
-    }
-    if (host === "reddit.com" && parts[0] && parts[1] && ["user", "u"].includes(parts[0])) {
-      const username = normalizeUsername(parts[1]);
-      return username ? { platform: "reddit", username, profileUrl: `https://www.reddit.com/user/${username}` } : null;
-    }
+    if (!["https:", "http:"].includes(url.protocol)) return null;
+    return url;
   } catch {
     return null;
   }
-  return null;
 }
 
-function fakePreview(platform: Platform, username: string, profileUrl: string, existing?: Profile): Preview {
-  const seed = hashCode(username);
-  return {
-    platform,
-    username,
-    profileUrl,
-    displayName: existing?.displayName ?? username.replace(/[._-]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase()),
-    bio: existing?.bio ?? `Public ${platformLabel(platform)} profile competing for a better slot inside its group.`,
-    avatarUrl: existing?.avatarUrl,
-    followers: existing?.followers ?? 1200 + (seed % 900000),
-    following: existing?.following ?? 80 + (seed % 1200),
-    posts: existing?.posts ?? 12 + (seed % 5000),
-    isVerified: existing?.isVerified ?? seed % 5 === 0
-  };
-}
-
-function chooseGroupForNewProfile(groups: BidGroup[]) {
-  const accepting = groups.find((group) => group.profiles.length < openNextGroupAt) ?? groups.find((group) => group.profiles.length < maxGroupSize);
-  if (accepting) return accepting;
-  const nextNumber = Math.min(26, Math.max(...groups.map((group) => group.number)) + 1);
-  const group: BidGroup = { number: nextNumber, status: "warming", visibleMinMembers, maxMembers: maxGroupSize, profiles: [] };
-  groups.push(group);
-  return group;
-}
-
-function loadGroups(): BidGroup[] {
-  const stored = localStorage.getItem("outbid-social-groups-v4");
-  if (stored) return JSON.parse(stored) as BidGroup[];
-  const groups: BidGroup[] = [
-    { number: 1, status: "open", visibleMinMembers, maxMembers: maxGroupSize, profiles: seedProfiles.filter((profile) => profile.groupNumber === 1) }
-  ];
-  persistGroups(groups);
-  return groups;
-}
-
-function persistGroups(groups: BidGroup[]) {
-  localStorage.setItem("outbid-social-groups-v4", JSON.stringify(groups));
-}
-
-async function fetchRemoteGroups(baseGroups: BidGroup[]) {
-  const groupsResponse = await fetch("/api/groups");
-  if (!groupsResponse.ok) return [];
-  const groupsPayload = (await groupsResponse.json()) as { groups?: ApiGroupRow[] };
-  const groupNumbers = new Set([
-    ...baseGroups.map((group) => group.number),
-    ...(groupsPayload.groups ?? []).map((group) => group.group_number)
-  ]);
-
-  const remoteGroups = await Promise.all(
-    [...groupNumbers].sort((a, b) => a - b).map(async (number) => {
-      const response = await fetch(`/api/groups/${number}`);
-      if (!response.ok) return null;
-      const payload = (await response.json()) as { group: ApiGroupRow; profiles?: ApiProfileRow[] };
+async function previewProductUrl(url: URL): Promise<Partial<ProductDraft>> {
+  try {
+    const response = await fetch("/api/products/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: url.toString() })
+    });
+    if (response.ok) {
+      const payload = (await response.json()) as { title?: string; description?: string; logoUrl?: string; productType?: ProductType; category?: string; platforms?: string[] };
       return {
-        number: payload.group.group_number,
-        status: payload.group.status,
-        visibleMinMembers: payload.group.visible_min_members,
-        maxMembers: payload.group.max_members,
-        profiles: (payload.profiles ?? []).map((profile) => mapApiProfile(profile, payload.group.group_number))
-      } satisfies BidGroup;
-    })
-  );
-
-  return remoteGroups.filter((group): group is BidGroup => Boolean(group));
-}
-
-function mergeRemoteGroups(current: BidGroup[], remote: BidGroup[]) {
-  const currentByNumber = new Map(current.map((group) => [group.number, group]));
-  const remoteByNumber = new Map(remote.map((group) => [group.number, group]));
-  const groupNumbers = new Set([...currentByNumber.keys(), ...remoteByNumber.keys()]);
-
-  return [...groupNumbers].sort((a, b) => a - b).map((number) => {
-    const localGroup = currentByNumber.get(number);
-    const remoteGroup = remoteByNumber.get(number);
-    if (!remoteGroup) return localGroup!;
-
-    const remoteKeys = new Set(remoteGroup.profiles.map((profile) => `${profile.platform}:${normalizeUsername(profile.username)}`));
-    const seedProfiles = (localGroup?.profiles ?? []).filter((profile) => profile.ownerId === "seed" && !remoteKeys.has(`${profile.platform}:${normalizeUsername(profile.username)}`));
-    const localOwnedProfiles = (localGroup?.profiles ?? []).filter((profile) => profile.ownerId !== "seed" && profile.id.startsWith("local-") && !remoteKeys.has(`${profile.platform}:${normalizeUsername(profile.username)}`));
-
-    return {
-      number,
-      status: remoteGroup.status,
-      visibleMinMembers: remoteGroup.visibleMinMembers,
-      maxMembers: remoteGroup.maxMembers,
-      profiles: rankProfiles([...remoteGroup.profiles, ...seedProfiles, ...localOwnedProfiles])
-    };
-  });
-}
-
-function mapApiProfile(profile: ApiProfileRow, groupNumber: number): Profile {
-  const fallback = pickFallback(normalizeUsername(profile.username));
+        productName: payload.title || readableNameFromUrl(url),
+        shortDescription: payload.description || `${readableNameFromUrl(url)} is listed in this week's product directory.`,
+        fullDescription: payload.description || `${readableNameFromUrl(url)} is listed in this week's product directory.`,
+        logoUrl: payload.logoUrl || faviconUrl(url),
+        productType: payload.productType ?? inferProductType(url),
+        category: payload.category ?? (inferProductType(url) === "Mobile App" ? "Mobile Apps" : "Website"),
+        platforms: (payload.platforms?.length ? payload.platforms : inferProductType(url) === "Mobile App" ? ["iOS", "Android"] : ["Web"]).join(", ")
+      };
+    }
+  } catch {
+    // Fall back to deterministic URL-derived metadata.
+  }
+  const name = readableNameFromUrl(url);
   return {
-    id: profile.id,
-    ownerId: profile.owner_id ?? "remote",
-    groupNumber,
-    platform: profile.platform,
-    username: profile.username,
-    displayName: profile.display_name ?? profile.username,
-    bio: profile.bio ?? "",
-    profileUrl: profile.profile_url,
-    avatarUrl: profile.avatar_url ?? undefined,
-    fallbackBg: profile.fallback_avatar_bg ?? fallback.bg,
-    fallbackEmoji: profile.fallback_avatar_emoji ?? fallback.emoji,
-    followers: profile.followers_count ?? 0,
-    following: profile.following_count ?? 0,
-    posts: profile.posts_count ?? 0,
-    isVerified: Boolean(profile.is_verified),
-    totalBidCents: profile.total_bid_cents,
-    bidReachedAt: profile.bid_reached_at,
-    clicks: profile.clicks ?? 0
+    productName: name,
+    shortDescription: `${name} is listed in this week's product directory.`,
+    fullDescription: `${name} is listed in this week's product directory.`,
+    logoUrl: faviconUrl(url),
+    productType: inferProductType(url),
+    category: inferProductType(url) === "Mobile App" ? "Mobile Apps" : "Website",
+    platforms: inferProductType(url) === "Mobile App" ? "iOS, Android" : "Web"
   };
 }
 
-function rankProfiles(profiles: Profile[]) {
-  return [...profiles].sort((a, b) => b.totalBidCents - a.totalBidCents || new Date(a.bidReachedAt).getTime() - new Date(b.bidReachedAt).getTime() || a.id.localeCompare(b.id));
+function inferProductType(url: URL): ProductType {
+  const host = url.hostname.replace(/^www\./, "").toLowerCase();
+  return host === "apps.apple.com" || host === "play.google.com" ? "Mobile App" : "Website";
 }
 
-function nextBidToBeat(profiles: Profile[], index: number) {
-  const target = profiles[index] ?? profiles[0];
-  return target.totalBidCents + minIncrementCents;
+function readableNameFromUrl(url: URL) {
+  const host = url.hostname.replace(/^www\./, "");
+  return host.split(".")[0].replace(/[-_]/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function stableInitialGroup(groups: BidGroup[]) {
-  const ownProfile = groups.flatMap((group) => group.profiles).find((profile) => profile.ownerId === currentOwnerId);
-  if (ownProfile) return ownProfile.groupNumber;
-  return groups[0].number;
+function faviconUrl(url: URL) {
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(url.hostname)}&sz=128`;
+}
+
+function splitCsv(value: string) {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+function parseJsonList(value?: string | null) {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeImageUrl(value: string) {
+  if (!value.trim()) return undefined;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function slugify(value: string) {
+  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || `product-${Date.now()}`;
+}
+
+function normalizeProductUrl(value: string) {
+  try {
+    const url = new URL(value);
+    url.hash = "";
+    url.searchParams.sort();
+    return url.toString().replace(/\/$/, "").toLowerCase();
+  } catch {
+    return value.trim().replace(/\/$/, "").toLowerCase();
+  }
+}
+
+function isEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
 function getOrSetOwnerId() {
-  const existing = localStorage.getItem("outbid-social-owner");
+  const existing = localStorage.getItem("outbidproduct-owner");
   if (existing && /^10\d{6}$/.test(existing)) return existing;
   const owner = `10${Math.floor(Math.random() * 1_000_000).toString().padStart(6, "0")}`;
-  localStorage.setItem("outbid-social-owner", owner);
+  localStorage.setItem("outbidproduct-owner", owner);
   return owner;
-}
-
-function pickFallback(username: string) {
-  const seed = hashCode(username);
-  return {
-    bg: fallbackBgs[seed % fallbackBgs.length],
-    emoji: fallbackEmojis[seed % fallbackEmojis.length]
-  };
-}
-
-function normalizeUsername(username: string) {
-  return username.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9._-]/g, "");
-}
-
-function hashCode(value: string) {
-  return Math.abs([...value].reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) | 0, 7));
 }
 
 function formatMoney(cents: number) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(cents / 100);
 }
 
-function formatDollarsForInput(cents: number) {
-  return (cents / 100).toFixed(cents % 100 === 0 ? 0 : 2);
+function formatDateRange(start: string | Date, end: string | Date) {
+  const formatter = new Intl.DateTimeFormat("en-US", { month: "short", day: "2-digit", timeZone: "UTC" });
+  const inclusiveEnd = new Date(end);
+  inclusiveEnd.setUTCDate(inclusiveEnd.getUTCDate() - 1);
+  return `${formatter.format(new Date(start))} - ${formatter.format(inclusiveEnd)}`;
 }
 
-function normalizeMoneyInput(value: string) {
-  const cleaned = value.replace(/[^\d.]/g, "");
-  const [dollars, cents = ""] = cleaned.split(".");
-  return cents ? `${dollars}.${cents.slice(0, 2)}` : dollars;
+function formatShortDate(date: Date) {
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "2-digit", timeZone: "UTC" }).format(date);
 }
 
-function compactNumber(value: number) {
-  return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+function timeUntil(value: string) {
+  const ms = new Date(value).getTime() - Date.now();
+  if (ms <= 0) return "ended";
+  const days = Math.floor(ms / 86_400_000);
+  const hours = Math.floor((ms % 86_400_000) / 3_600_000);
+  if (days > 0) return `${days}d ${hours}h`;
+  return `${Math.max(1, hours)}h`;
 }
 
 function relativeAddedTime(value: string) {
@@ -1151,77 +1093,21 @@ function relativeAddedTime(value: string) {
   return `${Math.floor(months / 12)} years ago`;
 }
 
-function randomOnlineCount() {
-  return 11 + Math.floor(Math.random() * 89);
+function placementLabel(value: PlacementType) {
+  return value === "featured" ? "Featured" : "Standard";
 }
 
-function platformLabel(platform: Platform) {
-  const labels: Record<Platform, string> = {
-    x: "X",
-    instagram: "Instagram",
-    tiktok: "TikTok",
-    facebook: "Facebook",
-    youtube: "YouTube",
-    threads: "Threads",
-    reddit: "Reddit"
-  };
-  return labels[platform];
-}
-
-function platformShortLabel(platform: Platform) {
-  const labels: Record<Platform, string> = {
-    x: "X",
-    instagram: "IG",
-    tiktok: "TT",
-    facebook: "f",
-    youtube: "YT",
-    threads: "Th",
-    reddit: "R"
-  };
-  return labels[platform];
-}
-
-function groupLabel(group: number) {
-  return String.fromCharCode(64 + Math.max(1, Math.min(26, group)));
+function weekDisplayLabel(weeks: ProductWeek[], week: ProductWeek) {
+  const index = weeks.findIndex((item) => item.slug === week.slug);
+  return `Week${String(index + 1).padStart(2, "0")}`;
 }
 
 function firstLetter(value: string) {
-  return (value.trim()[0] ?? "A").toUpperCase();
+  return (value.trim()[0] ?? "P").toUpperCase();
 }
 
 function firstUuid(values: string[]) {
-  return values.find((value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) ?? null;
-}
-
-function creemReturnParams(params: URLSearchParams) {
-  return {
-    checkout_id: params.get("checkout_id"),
-    order_id: params.get("order_id"),
-    customer_id: params.get("customer_id"),
-    subscription_id: params.get("subscription_id"),
-    product_id: params.get("product_id"),
-    request_id: params.get("request_id"),
-    signature: params.get("signature")
-  };
-}
-
-function emojiWord(word: string) {
-  const map: Record<string, string> = {
-    cat: "C",
-    dog: "D",
-    panda: "P",
-    bear: "B",
-    fox: "F",
-    rabbit: "R",
-    koala: "K",
-    tiger: "T",
-    lion: "L",
-    frog: "G",
-    monkey: "M",
-    pig: "P",
-    spark: "S"
-  };
-  return map[word] ?? "A";
+  return values.find((value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) ?? null;
 }
 
 createRoot(document.getElementById("root")!).render(
