@@ -174,6 +174,12 @@ function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (window.location.pathname === "/leaderboard") {
+      window.requestAnimationFrame(() => document.querySelector("#directory")?.scrollIntoView());
+    }
+  }, []);
+
   function updateDraft<K extends keyof ProductDraft>(key: K, value: ProductDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
@@ -507,7 +513,7 @@ function SiteHeader() {
         <span>OutbidProduct</span>
       </a>
       <nav>
-        <a href="/#directory">Leaderboard</a>
+        <a href="/leaderboard">Leaderboard</a>
         <a href="/rules">Rules</a>
         <a href="/about">About</a>
         <a href="/#mine">My</a>
@@ -532,7 +538,7 @@ function SiteFooter() {
       <div className="footer-col">
         <strong>Explore</strong>
         <a href="/">Home</a>
-        <a href="/#directory">Leaderboard</a>
+        <a href="/leaderboard">Leaderboard</a>
         <a href="/rules">Rules</a>
         <a href="/about">About</a>
         <a href="/sitemap.xml">Sitemap</a>
@@ -950,7 +956,7 @@ function mapApiListing(row: ApiListingRow): ProductListing {
 function rankListings(listings: ProductListing[]) {
   const placementScore: Record<PlacementType, number> = { featured: 2, standard: 1 };
   return [...listings]
-    .sort((a, b) => placementScore[b.placementType] - placementScore[a.placementType] || b.paidAmountCents - a.paidAmountCents || new Date(a.paidAt).getTime() - new Date(b.paidAt).getTime() || a.id.localeCompare(b.id))
+    .sort((a, b) => placementScore[b.placementType] - placementScore[a.placementType] || b.paidAmountCents - a.paidAmountCents || new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime() || a.id.localeCompare(b.id))
     .map((listing, index) => ({ ...listing, rank: index + 1 }));
 }
 

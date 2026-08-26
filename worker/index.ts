@@ -149,7 +149,12 @@ app.get("/api/weeks/:slug", async (c) => {
      FROM listings l
      JOIN products p ON p.id = l.product_id
      JOIN weeks w ON w.id = l.week_id
-     LEFT JOIN payments pay ON pay.listing_id = l.id AND pay.status = 'paid'
+     LEFT JOIN (
+       SELECT listing_id, MAX(paid_at) AS paid_at
+       FROM payments
+       WHERE status = 'paid'
+       GROUP BY listing_id
+     ) pay ON pay.listing_id = l.id
      LEFT JOIN (
        SELECT listing_id, COUNT(*) AS clicks
        FROM analytics_events
@@ -157,7 +162,7 @@ app.get("/api/weeks/:slug", async (c) => {
        GROUP BY listing_id
      ) clicks ON clicks.listing_id = l.id
      WHERE l.week_id = ? AND l.status = 'active'
-     ORDER BY l.rank ASC, l.placement_type DESC, l.paid_amount DESC, pay.paid_at ASC, l.created_at ASC`
+     ORDER BY l.rank ASC, l.placement_type DESC, l.paid_amount DESC, pay.paid_at DESC, l.created_at DESC`
   )
     .bind(week.id)
     .all();
@@ -486,9 +491,14 @@ async function recalculateWeekRanks(db: D1Database, weekId: string) {
   const rows = await db.prepare(
     `SELECT l.id
      FROM listings l
-     LEFT JOIN payments p ON p.listing_id = l.id AND p.status = 'paid'
+     LEFT JOIN (
+       SELECT listing_id, MAX(paid_at) AS paid_at
+       FROM payments
+       WHERE status = 'paid'
+       GROUP BY listing_id
+     ) p ON p.listing_id = l.id
      WHERE l.week_id = ? AND l.status = 'active'
-     ORDER BY CASE l.placement_type WHEN 'featured' THEN 2 ELSE 1 END DESC, l.paid_amount DESC, p.paid_at ASC, l.created_at ASC, l.id ASC`
+     ORDER BY CASE l.placement_type WHEN 'featured' THEN 2 ELSE 1 END DESC, l.paid_amount DESC, p.paid_at DESC, l.created_at DESC, l.id ASC`
   ).bind(weekId).all<{ id: string }>();
   const statements = rows.results.map((row, index) => db.prepare("UPDATE listings SET rank = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(index + 1, row.id));
   if (statements.length) await db.batch(statements);
