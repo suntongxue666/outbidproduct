@@ -17,7 +17,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "outbidproduct"
-database_id = "REPLACE_WITH_OUTBIDPRODUCT_D1_DATABASE_ID"
+database_id = "d34baf55-b0c5-4c52-afa0-70389712654a"
 
 [triggers]
 crons = ["5 0 * * 3", "10 0 * * *"]
