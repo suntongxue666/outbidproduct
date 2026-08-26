@@ -153,12 +153,6 @@ function App() {
     [weeks]
   );
   const currentWeek = weeks.find((week) => week.slug === currentWeekSlug()) ?? activeWeek;
-  const minimumClaimCents = Math.max(100, (rankedListings[0]?.paidAmountCents ?? 0) + minIncrementCents);
-
-  useEffect(() => {
-    setClaimAmountCents((current) => Math.max(current, minimumClaimCents));
-  }, [minimumClaimCents]);
-
   useEffect(() => {
     let cancelled = false;
     async function loadRemoteWeeks() {
