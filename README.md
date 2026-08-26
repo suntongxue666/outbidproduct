@@ -10,7 +10,8 @@ Payments cover product listing and placement only. We do not guarantee clicks, t
 - Week-based directory model: each week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC, with ended weeks retained as historical archives.
 - URL-only product submission. The Worker fetches website title, description, and favicon; App Store and Google Play URLs use the app icon, app name, and subtitle/description when available.
 - Fixed placement plans: Standard Listing and Featured Listing.
-- Ranking order: placement type, paid amount, then successful payment time.
+- Ranking order: placement type, paid amount, then most recent successful payment time.
+- Same-URL upgrades charge only the difference between the current weekly amount and the new target amount.
 - Cloudflare Worker API using Hono.
 - Independent D1 schema for `weeks`, `products`, `listings`, `payments`, `webhook_events`, sessions, owners, and analytics.
 - Creem checkout creation with listing/payment/week metadata.

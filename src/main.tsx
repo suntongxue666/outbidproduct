@@ -116,6 +116,8 @@ const currentOwnerId = getOrSetOwnerId();
 const standardListingCents = 1900;
 const featuredListingCents = 7900;
 const minIncrementCents = 100;
+const minListingCents = 100;
+const maxListingCents = 99_999_900;
 const weeksStorageKey = "outbidproduct-weeks-v2";
 
 const emptyDraft: ProductDraft = {
@@ -190,6 +192,10 @@ function App() {
       setNotice("Please enter a valid public product or app URL.");
       return;
     }
+    if (isSocialMediaUrl(parsedUrl)) {
+      setNotice("Social media profile URLs are not supported. Submit a website or product page URL.");
+      return;
+    }
     setNotice("Submitting your product to this week's directory...");
     try {
       const response = await fetch("/api/listings", {
@@ -197,7 +203,7 @@ function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url: parsedUrl.toString(),
-          amountCents: claimAmountCents,
+          amountCents: clampListingAmount(claimAmountCents),
           placementType: draft.placementType,
           weekSlug: currentWeek.slug
         })
@@ -223,7 +229,7 @@ function App() {
       setNotice("Please enter a valid public product or app URL.");
       return;
     }
-    await addListingFromUrl(parsedUrl, "Local preview listing added from URL metadata.");
+    await addListingFromUrl(canonicalProductUrl(parsedUrl), "Local preview listing added from URL metadata.");
   }
 
   async function addListingFromUrl(parsedUrl: URL, successMessage: string) {
@@ -259,7 +265,7 @@ function App() {
     setActiveWeekSlug(currentWeek.slug);
     setSelectedListingId(existingListing?.id ?? listing.id);
     setClaimTargetRank(1);
-    setClaimAmountCents(Math.max(100, claimAmountCents + minIncrementCents));
+    setClaimAmountCents(clampListingAmount(claimAmountCents + minIncrementCents));
     setNotice(successMessage);
   }
 
@@ -305,9 +311,9 @@ function App() {
         <div className="claim-title">
           Claim #{claimTargetRank} in {weekDisplayLabel(weeks, currentWeek)} for
           <span className="amount-control">
-            <button className="amount-step" onClick={() => setClaimAmountCents((current) => Math.max(100, current - minIncrementCents))} aria-label="Decrease price">-</button>
+            <button className="amount-step" onClick={() => setClaimAmountCents((current) => Math.max(minListingCents, current - minIncrementCents))} aria-label="Decrease price">-</button>
             <strong>{formatMoney(claimAmountCents)}</strong>
-            <button className="amount-step" onClick={() => setClaimAmountCents((current) => current + minIncrementCents)} aria-label="Increase price">+</button>
+            <button className="amount-step" onClick={() => setClaimAmountCents((current) => Math.min(maxListingCents, current + minIncrementCents))} aria-label="Increase price">+</button>
           </span>
         </div>
 
@@ -363,7 +369,7 @@ function App() {
               onUpgrade={() => {
                 setDraft((current) => ({ ...current, url: listing.url }));
                 setClaimTargetRank(1);
-                setClaimAmountCents(listing.paidAmountCents + minIncrementCents);
+                setClaimAmountCents(clampListingAmount(listing.paidAmountCents + minIncrementCents));
                 setSelectedListingId(listing.id);
                 document.querySelector("#submit")?.scrollIntoView({ behavior: "smooth" });
               }}
@@ -670,10 +676,11 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       title: "Weekly Listing Rules",
       intro: "OutbidProduct is a weekly directory for companies, teams, creators, and individuals with a public website, product page, or app store page.",
       sections: [
-        { title: "What Can Be Listed", body: ["You can submit a public website, landing page, web app, mobile app store page, AI tool, SaaS product, developer tool, ecommerce page, service page, or other internet product page with a reachable URL.", "The submission flow only needs a URL. OutbidProduct fetches the page title, description, and favicon; app store pages can use the app icon, app name, and subtitle or description when available."] },
+        { title: "What Can Be Listed", body: ["You can submit a public website, landing page, web app, product page, app store page, AI tool, SaaS product, developer tool, ecommerce page, service page, or other internet product page with a reachable URL.", "OutbidProduct does not support social media profile URLs or @handles as listings. The submission flow only needs a URL. We fetch the page title, description, and favicon; app store pages can use the app icon, app name, and subtitle or description when available."] },
         { title: "Weekly Cycle", body: ["Each listing belongs to one Week. A Week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC, shown publicly as Wednesday through Tuesday.", "When a Week ends, active listings expire and the Week remains available as a historical archive. New Weeks do not inherit prior ranking."] },
-        { title: "Ranking", body: ["Products rank by the amount paid within that Week. If two products have the same amount, the product that reached that amount first ranks higher.", "Clicking Claim selects a product and sets the next suggested amount to that product's current amount plus $1."] },
-        { title: "Payment Amount", body: ["New listings start at $1. The amount shown before checkout is sent to Creem as the checkout amount for the same weekly listing product.", "The Creem product base price may be $1, but the final checkout amount can be higher when the user chooses or claims a higher weekly placement amount."] },
+        { title: "Ranking", body: ["Products rank by the amount paid within that Week. If two products have the same amount, the more recent successful payment ranks higher.", "Clicking Claim selects a product and sets the next suggested target amount to that product's current amount plus $1."] },
+        { title: "Payment Amount", body: ["New listings use whole US dollars, with a $1 minimum and a $999,999 maximum. The amount shown before checkout is the target weekly amount for that URL.", "If the same URL already spent amount A in the current Week and you submit a higher target amount B, checkout only charges the difference B minus A. After the payment succeeds, the URL's weekly amount becomes B."] },
+        { title: "URL Identity", body: ["Website URLs are keyed by their domain and path. Query strings and hash fragments are ignored, so tracking parameters do not create separate listings.", "Clicks go to the submitted website URL without query parameters."] },
         { title: "Listing Rights", body: ["Every approved payment receives public leaderboard placement for the current Week with its name, description, icon, and website or app link.", disclaimer] },
         { title: "Moderation", body: ["We may refuse, pause, or remove inaccessible URLs, malware, scams, impersonation, adult content, illegal content, misleading claims, or pages that do not represent a real website, app, business, product, or service."] }
       ]
@@ -684,7 +691,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       intro: "OutbidProduct is a weekly directory for companies, teams, creators, and individuals with a public website, product page, or app store page.",
       sections: [
         { title: "What Can Be Listed", body: ["Submit a reachable website, product page, business page, service page, web app, AI tool, SaaS product, developer tool, or App Store / Google Play page."] },
-        { title: "Ranking", body: ["Products rank by the amount paid within the current Week. Equal amounts rank by the time payment is successfully recorded."] },
+        { title: "Ranking", body: ["Products rank by the amount paid within the current Week. Equal amounts rank by the most recent successful payment time."] },
         { title: "Weekly Expiration", body: ["Listings run until the next Wednesday at 00:00 UTC. New weeks require a new submission or renewal and do not inherit prior ranking.", disclaimer] }
       ]
     },
@@ -694,8 +701,9 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       intro: "OutbidProduct is a weekly directory for companies, teams, creators, and individuals with a public website, product page, or app store page.",
       sections: [
         { title: "What can I submit?", body: ["Any company or individual can submit a public URL for a website, product, app, service, tool, or app store page."] },
-        { title: "How are products sorted?", body: ["Products rank by weekly paid amount, then by the time the amount was recorded."] },
+        { title: "How are products sorted?", body: ["Products rank by weekly paid amount, then by most recent successful payment time."] },
         { title: "What does payment include?", body: ["Payment covers the weekly listing and placement amount shown on the site before checkout.", disclaimer] },
+        { title: "Already listed?", body: ["Enter the same URL again and choose a higher target amount. Checkout only charges the difference between the current amount and the new target amount."] },
         { title: "Does my placement renew automatically?", body: ["No. Each payment counts for one Week, ending Wednesday at 00:00 UTC."] }
       ]
     },
@@ -717,9 +725,11 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       intro: "Last updated: August 26, 2026. By accessing or using OutbidProduct, you agree to these Terms.",
       sections: [
         { title: "Service", body: ["OutbidProduct provides weekly listing and placement rights for public websites, app pages, product pages, services, tools, and online businesses. The service is available to companies, organizations, teams, creators, and individuals.", "We may review, approve, reject, pause, or remove submissions that violate these Terms or applicable law."] },
-        { title: "Listings and Placement", body: ["A listing runs until the end of the current Week shown before checkout. Each Week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC.", "Rankings are based on the amount paid within the Week and successful payment time. Every approved paid submission must receive the listing rights described at checkout."] },
-        { title: "Payment Amount", body: ["OutbidProduct may use a single Creem product for weekly listings. The Creem product's base price can be $1, while the actual checkout amount is the amount selected on OutbidProduct and sent to Creem for that checkout.", "New spots start at $1. Clicking Claim suggests the selected product's current amount plus $1. You must review the displayed amount and current Week end time before paying."] },
+        { title: "Listings and Placement", body: ["A listing runs until the end of the current Week shown before checkout. Each Week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC.", "Rankings are based on the amount paid within the Week and successful payment time. Equal amounts rank by the more recent successful payment. Every approved paid submission must receive the listing rights described at checkout."] },
+        { title: "Payment Amount", body: ["OutbidProduct may use a single Creem product for weekly listings. The Creem product's base price can be $1, while the actual checkout amount is the amount selected on OutbidProduct and sent to Creem for that checkout.", "New listings use whole US dollars, with a $1 minimum and a $999,999 maximum. Clicking Claim suggests the selected product's current amount plus $1. You must review the displayed amount and current Week end time before paying.", "If the same URL already spent amount A in the current Week and a higher target amount B is submitted, checkout charges only B minus A. After the payment succeeds, the URL's weekly amount becomes B."] },
+        { title: "URL Rules", body: ["OutbidProduct supports public website, product, service, web app, app store, SaaS, AI tool, developer tool, ecommerce, and online business URLs. Social media profile URLs and @handles are not supported as listings.", "URLs are keyed by domain and path. Query strings and hash fragments are ignored for identity and removed from public click targets."] },
         { title: "Payments", body: ["The payment success page is informational only. Final listing activation depends on signed provider webhook verification and idempotent server processing.", "If a payment amount reported by the provider does not match the amount created by OutbidProduct for that checkout, the listing may be marked failed for review.", disclaimer] },
+        { title: "After You Pay", body: ["Your listing is public after the signed payment webhook is processed. Clicks go to the URL you submitted, without query parameters.", "A completed payment is what claims or raises the rank. Payments are generally not refundable once the purchased listing and placement right is delivered.", "Paying means you agree to these Terms of Service and the Privacy Policy, including the requirement that listed websites, products, apps, services, and businesses provide truthful and valid details."] },
         { title: "User Responsibilities", body: ["You are responsible for the URL and any product, app, business, service, image, or maker information you submit. Do not submit malware, scams, illegal content, impersonation, misleading claims, adult content, private pages, inaccessible URLs, or pages that do not represent a real website, app, product, service, or online business.", "Submitting a URL does not prove ownership of the underlying website, product, business, or app. We may request clarification or remove a listing when ownership, safety, legality, or authenticity is in question."] },
         { title: "Limitations", body: ["The service is provided as is. To the maximum extent permitted by law, OutbidProduct is not liable for indirect, incidental, consequential, or lost-profit damages."] },
         { title: "Contact", body: ["For questions about these Terms, contact support@outbidproduct.lol."] }
@@ -742,7 +752,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       title: "Refund Policy",
       intro: "Last updated: August 26, 2026. OutbidProduct sells weekly product listing and placement rights.",
       sections: [
-        { title: "Delivered Rights", body: ["A payment covers the specific listing amount and placement rights shown before checkout through the end of the current week.", disclaimer] },
+        { title: "Delivered Rights", body: ["A payment covers the specific listing amount and placement rights shown before checkout through the end of the current week. If the same URL is already listed, the checkout may charge only the difference needed to raise the URL to the new target amount.", disclaimer] },
         { title: "Eligible Refunds", body: ["You may request a refund if we cannot provide the purchased listing or placement right, if a duplicate payment is confirmed, or if a technical error prevents activation after a verified successful payment."] },
         { title: "Ineligible Refunds", body: ["Refunds are generally not provided because a listing receives fewer visits than expected, because you change your mind after placement is delivered, or because the current week is close to ending and the remaining time was shown before checkout."] },
         { title: "How to Request", body: ["Contact support@outbidproduct.lol with your product name, payment email, checkout ID, and request ID. Approved refunds may remove or downgrade the related listing."] }
@@ -984,7 +994,7 @@ function parseProductUrl(value: string) {
   try {
     const url = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
     if (!["https:", "http:"].includes(url.protocol)) return null;
-    return url;
+    return canonicalProductUrl(url);
   } catch {
     return null;
   }
@@ -1068,13 +1078,36 @@ function slugify(value: string) {
 
 function normalizeProductUrl(value: string) {
   try {
-    const url = new URL(value);
-    url.hash = "";
-    url.searchParams.sort();
-    return url.toString().replace(/\/$/, "").toLowerCase();
+    return canonicalProductUrl(new URL(value)).toString().replace(/\/$/, "").toLowerCase();
   } catch {
     return value.trim().replace(/\/$/, "").toLowerCase();
   }
+}
+
+function canonicalProductUrl(input: URL) {
+  const url = new URL(input.toString());
+  url.hash = "";
+  url.search = "";
+  return url;
+}
+
+function isSocialMediaUrl(url: URL) {
+  const host = url.hostname.replace(/^www\./, "").toLowerCase();
+  return [
+    "x.com",
+    "twitter.com",
+    "instagram.com",
+    "facebook.com",
+    "fb.com",
+    "tiktok.com",
+    "threads.net",
+    "linkedin.com",
+    "youtube.com",
+    "youtu.be",
+    "reddit.com",
+    "pinterest.com",
+    "snapchat.com"
+  ].some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
 function isEmail(value: string) {
@@ -1091,6 +1124,10 @@ function getOrSetOwnerId() {
 
 function formatMoney(cents: number) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(cents / 100);
+}
+
+function clampListingAmount(cents: number) {
+  return Math.min(maxListingCents, Math.max(minListingCents, Math.round(cents / 100) * 100));
 }
 
 function formatDateRange(start: string | Date, end: string | Date) {

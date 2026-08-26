@@ -57,6 +57,8 @@ OutbidProduct should be described as a software-operated weekly product director
 - The purchased right is public listing and placement until Wednesday at 00:00 UTC.
 - The checkout amount is the amount selected on OutbidProduct, with a minimum of `$1`.
 - Clicking Claim suggests the selected product's current amount plus `$1`.
+- If a URL already has amount A in the current Week and the user submits target amount B, checkout charges only B minus A.
+- URL identity ignores query strings and hash fragments.
 - Every verified payment must activate a listing or placement right.
 - Rankings are deterministic and based on amount paid in the current Week and successful payment time.
 - No copy should promise or imply guaranteed audience results, revenue, app installs, lead generation, or business outcomes.

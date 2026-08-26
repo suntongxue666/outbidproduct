@@ -83,6 +83,8 @@ type CreemWebhookEvent = {
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 const standardListingCents = 1900;
 const featuredListingCents = 7900;
+const minListingCents = 100;
+const maxListingCents = 99_999_900;
 
 app.use("*", async (c, next) => {
   if (c.req.path.startsWith("/api/webhooks/")) {
@@ -179,10 +181,12 @@ app.post("/api/listings", async (c) => {
     : await ensureCurrentWeek(c.env.DB);
   if (!week) return c.json({ error: "Current week is not open" }, 400);
 
-  const productUrl = validation.productUrl;
+  const productUrl = canonicalProductUrl(validation.productUrl);
   const normalizedUrl = normalizeUrl(productUrl);
   const amountCents = Math.trunc(body.amountCents);
-  if (!Number.isInteger(amountCents) || amountCents < 100) return c.json({ error: "Amount is below the minimum weekly listing fee" }, 400);
+  if (!Number.isInteger(amountCents) || amountCents < minListingCents) return c.json({ error: "Amount is below the minimum weekly listing fee" }, 400);
+  if (amountCents > maxListingCents) return c.json({ error: "Amount is above the maximum weekly listing fee" }, 400);
+  if (amountCents % 100 !== 0) return c.json({ error: "Amount must be a whole US dollar" }, 400);
 
   const ownerId = c.get("ownerId");
   const productId = crypto.randomUUID();
@@ -205,14 +209,27 @@ app.post("/api/listings", async (c) => {
   const existingProduct = await c.env.DB.prepare("SELECT id FROM products WHERE normalized_url = ?").bind(normalizedUrl).first<{ id: string }>();
   const finalProductId = existingProduct?.id ?? productId;
   const existingListing = existingProduct
-    ? await c.env.DB.prepare("SELECT id, status FROM listings WHERE product_id = ? AND week_id = ? AND placement_type = ?")
+    ? await c.env.DB.prepare("SELECT id, owner_id, status, paid_amount FROM listings WHERE product_id = ? AND week_id = ? AND placement_type = ?")
       .bind(finalProductId, week.id, placementType)
-      .first<{ id: string; status: string }>()
+      .first<{ id: string; owner_id: string; status: string; paid_amount: number }>()
     : null;
-  if (existingListing && ["active", "pending"].includes(existingListing.status)) {
+  if (existingListing?.status === "pending") {
     return c.json({ error: "This product already has the same placement type in this week" }, 409);
   }
+  if (existingListing?.status === "active" && existingListing.owner_id !== ownerId) {
+    return c.json({ error: "This URL is already listed this week. Only the original submitter can raise it by paying the difference." }, 409);
+  }
+  const pendingPayment = existingListing
+    ? await c.env.DB.prepare("SELECT id FROM payments WHERE listing_id = ? AND status = 'pending'").bind(existingListing.id).first()
+    : null;
+  if (pendingPayment) return c.json({ error: "This product already has a pending checkout" }, 409);
+
   const finalListingId = existingListing?.id ?? listingId;
+  const currentListingAmount = existingListing?.status === "active" ? Number(existingListing.paid_amount) : 0;
+  if (existingListing?.status === "active" && amountCents < currentListingAmount + minListingCents) {
+    return c.json({ error: "The new amount must be at least $1 above this product's current weekly amount" }, 400);
+  }
+  const chargeAmountCents = Math.max(minListingCents, amountCents - currentListingAmount);
 
   try {
     const statements: D1PreparedStatement[] = [];
@@ -265,7 +282,11 @@ app.post("/api/listings", async (c) => {
       existingListing
         ? c.env.DB.prepare(
           `UPDATE listings
-           SET owner_id = ?, paid_amount = ?, currency = ?, rank = NULL, status = 'pending', starts_at = ?, expires_at = ?, updated_at = CURRENT_TIMESTAMP
+           SET owner_id = CASE WHEN status = 'active' THEN owner_id ELSE ? END,
+             paid_amount = CASE WHEN status = 'active' THEN paid_amount ELSE ? END, currency = ?, rank = CASE WHEN status = 'active' THEN rank ELSE NULL END,
+             status = CASE WHEN status = 'active' THEN 'active' ELSE 'pending' END,
+             starts_at = CASE WHEN status = 'active' THEN starts_at ELSE ? END,
+             expires_at = ?, updated_at = CURRENT_TIMESTAMP
            WHERE id = ?`
         ).bind(ownerId, amountCents, body.currency ?? "USD", week.starts_at, week.ends_at, finalListingId)
         : c.env.DB.prepare(
@@ -277,7 +298,7 @@ app.post("/api/listings", async (c) => {
         `INSERT INTO payments
           (id, listing_id, provider, provider_order_id, amount, currency, status)
          VALUES (?, ?, 'creem', ?, ?, ?, 'pending')`
-      ).bind(paymentId, finalListingId, paymentId, amountCents, body.currency ?? "USD")
+      ).bind(paymentId, finalListingId, paymentId, chargeAmountCents, body.currency ?? "USD")
     );
     await c.env.DB.batch(statements);
   } catch (error) {
@@ -294,7 +315,7 @@ app.post("/api/listings", async (c) => {
       weekId: week.id,
       weekSlug: String(week.slug),
       placementType,
-      amountCents,
+      amountCents: chargeAmountCents,
       currency: body.currency ?? "USD",
       productName,
       expiresAt: String(week.ends_at),
@@ -309,27 +330,15 @@ app.post("/api/listings", async (c) => {
       provider: "creem",
       checkoutId: checkout.checkoutId,
       checkoutUrl: checkout.checkoutUrl,
+      chargeAmountCents,
+      targetAmountCents: amountCents,
       expiresAt: week.ends_at
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Creem checkout failed";
-    if (message.includes("Creem is not configured")) {
-      await c.env.DB.batch([
-        c.env.DB.prepare("UPDATE payments SET status = 'paid', provider = 'free', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(paymentId),
-        c.env.DB.prepare("UPDATE listings SET status = 'active', starts_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(finalListingId)
-      ]);
-      await recalculateWeekRanks(c.env.DB, String(week.id));
-      return c.json({
-        listingId: finalListingId,
-        paymentId,
-        provider: "free",
-        checkoutUrl: null,
-        expiresAt: week.ends_at
-      });
-    }
     await c.env.DB.batch([
       c.env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(paymentId),
-      c.env.DB.prepare("UPDATE listings SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(finalListingId)
+      c.env.DB.prepare("UPDATE listings SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending'").bind(finalListingId)
     ]);
     return c.json({ error: message }, 502);
   }
@@ -440,13 +449,15 @@ async function activatePaidListing(db: D1Database, input: { providerEventId: str
     db.prepare(
       `UPDATE payments
        SET provider_order_id = ?, provider_customer_id = ?, status = 'paid', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND status = 'pending'`
+       WHERE id = ? AND status IN ('pending', 'active')`
     ).bind(input.providerOrderId, input.providerCustomerId, input.paymentId),
     db.prepare(
       `UPDATE listings
-       SET status = 'active', starts_at = CURRENT_TIMESTAMP, expires_at = COALESCE(expires_at, (SELECT ends_at FROM weeks WHERE id = week_id)), updated_at = CURRENT_TIMESTAMP
+       SET paid_amount = CASE WHEN status = 'active' THEN paid_amount + ? ELSE paid_amount END,
+         status = 'active', starts_at = COALESCE(starts_at, CURRENT_TIMESTAMP),
+         expires_at = COALESCE(expires_at, (SELECT ends_at FROM weeks WHERE id = week_id)), updated_at = CURRENT_TIMESTAMP
        WHERE id = ? AND status = 'pending'`
-    ).bind(payment.listing_id)
+    ).bind(Number(payment.amount), payment.listing_id)
   ]);
   await recalculateWeekRanks(db, String(payment.week_id));
   await sendConfirmationEmail({
@@ -552,6 +563,7 @@ function parseCreemCheckoutEvent(event: CreemWebhookEvent) {
 function validateListingRequest(body: ListingRequest): { ok: true; productUrl: URL } | { ok: false; error: string } {
   const productUrl = parsePublicUrl(body.productUrl ?? body.url ?? "");
   if (!productUrl) return { ok: false, error: "Invalid product URL" };
+  if (isSocialMediaUrl(productUrl)) return { ok: false, error: "Social media profile URLs are not supported" };
   if (body.placementType && !["standard", "featured"].includes(body.placementType)) return { ok: false, error: "Invalid placement type" };
   if (body.productType && !["Website", "Web App", "Mobile App", "AI Tool", "SaaS", "Developer Tool"].includes(body.productType)) return { ok: false, error: "Invalid product type" };
   return { ok: true, productUrl };
@@ -691,9 +703,14 @@ function sanitizeHttpsUrl(value?: string | null) {
 }
 
 function normalizeUrl(url: URL) {
+  return canonicalProductUrl(url).toString().replace(/\/$/, "").toLowerCase();
+}
+
+function canonicalProductUrl(input: URL) {
+  const url = new URL(input.toString());
   url.hash = "";
-  url.searchParams.sort();
-  return url.toString().replace(/\/$/, "").toLowerCase();
+  url.search = "";
+  return url;
 }
 
 function slugify(value: string) {
@@ -719,6 +736,25 @@ function inferAppPlatforms(url: URL) {
   if (host === "apps.apple.com") return ["iOS"];
   if (host === "play.google.com") return ["Android"];
   return ["iOS", "Android"];
+}
+
+function isSocialMediaUrl(url: URL) {
+  const host = url.hostname.replace(/^www\./, "").toLowerCase();
+  return [
+    "x.com",
+    "twitter.com",
+    "instagram.com",
+    "facebook.com",
+    "fb.com",
+    "tiktok.com",
+    "threads.net",
+    "linkedin.com",
+    "youtube.com",
+    "youtu.be",
+    "reddit.com",
+    "pinterest.com",
+    "snapchat.com"
+  ].some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
 function placementLabel(value: PlacementType) {
