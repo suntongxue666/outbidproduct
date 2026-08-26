@@ -199,6 +199,15 @@ app.post("/api/listings", async (c) => {
 
   const existingProduct = await c.env.DB.prepare("SELECT id FROM products WHERE normalized_url = ?").bind(normalizedUrl).first<{ id: string }>();
   const finalProductId = existingProduct?.id ?? productId;
+  const existingListing = existingProduct
+    ? await c.env.DB.prepare("SELECT id, status FROM listings WHERE product_id = ? AND week_id = ? AND placement_type = ?")
+      .bind(finalProductId, week.id, placementType)
+      .first<{ id: string; status: string }>()
+    : null;
+  if (existingListing && ["active", "pending"].includes(existingListing.status)) {
+    return c.json({ error: "This product already has the same placement type in this week" }, 409);
+  }
+  const finalListingId = existingListing?.id ?? listingId;
 
   try {
     const statements: D1PreparedStatement[] = [];
@@ -248,16 +257,22 @@ app.post("/api/listings", async (c) => {
       );
     }
     statements.push(
-      c.env.DB.prepare(
-        `INSERT INTO listings
-          (id, product_id, week_id, owner_id, placement_type, paid_amount, currency, rank, status, starts_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?)`
-      ).bind(listingId, finalProductId, week.id, ownerId, placementType, amountCents, body.currency ?? "USD", week.starts_at, week.ends_at),
+      existingListing
+        ? c.env.DB.prepare(
+          `UPDATE listings
+           SET owner_id = ?, paid_amount = ?, currency = ?, rank = NULL, status = 'pending', starts_at = ?, expires_at = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`
+        ).bind(ownerId, amountCents, body.currency ?? "USD", week.starts_at, week.ends_at, finalListingId)
+        : c.env.DB.prepare(
+          `INSERT INTO listings
+            (id, product_id, week_id, owner_id, placement_type, paid_amount, currency, rank, status, starts_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?)`
+        ).bind(finalListingId, finalProductId, week.id, ownerId, placementType, amountCents, body.currency ?? "USD", week.starts_at, week.ends_at),
       c.env.DB.prepare(
         `INSERT INTO payments
           (id, listing_id, provider, provider_order_id, amount, currency, status)
          VALUES (?, ?, 'creem', ?, ?, ?, 'pending')`
-      ).bind(paymentId, listingId, paymentId, amountCents, body.currency ?? "USD")
+      ).bind(paymentId, finalListingId, paymentId, amountCents, body.currency ?? "USD")
     );
     await c.env.DB.batch(statements);
   } catch (error) {
@@ -270,7 +285,7 @@ app.post("/api/listings", async (c) => {
   try {
     const checkout = await createCreemCheckout(c.env, {
       paymentId,
-      listingId,
+      listingId: finalListingId,
       weekId: week.id,
       weekSlug: String(week.slug),
       placementType,
@@ -284,7 +299,7 @@ app.post("/api/listings", async (c) => {
       .bind(checkout.checkoutId, paymentId)
       .run();
     return c.json({
-      listingId,
+      listingId: finalListingId,
       paymentId,
       provider: "creem",
       checkoutId: checkout.checkoutId,
@@ -296,11 +311,11 @@ app.post("/api/listings", async (c) => {
     if (message.includes("Creem is not configured")) {
       await c.env.DB.batch([
         c.env.DB.prepare("UPDATE payments SET status = 'paid', provider = 'free', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(paymentId),
-        c.env.DB.prepare("UPDATE listings SET status = 'active', starts_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(listingId)
+        c.env.DB.prepare("UPDATE listings SET status = 'active', starts_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(finalListingId)
       ]);
       await recalculateWeekRanks(c.env.DB, String(week.id));
       return c.json({
-        listingId,
+        listingId: finalListingId,
         paymentId,
         provider: "free",
         checkoutUrl: null,
@@ -309,7 +324,7 @@ app.post("/api/listings", async (c) => {
     }
     await c.env.DB.batch([
       c.env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(paymentId),
-      c.env.DB.prepare("UPDATE listings SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(listingId)
+      c.env.DB.prepare("UPDATE listings SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(finalListingId)
     ]);
     return c.json({ error: message }, 502);
   }
@@ -407,7 +422,7 @@ async function activatePaidListing(db: D1Database, input: { providerEventId: str
      JOIN products p ON p.id = l.product_id
      WHERE pay.id = ?`
   ).bind(input.paymentId).first<Record<string, string | number | null>>();
-  if (!payment || payment.status === "paid") return;
+  if (!payment || payment.status !== "pending") return;
   if (input.amountCents !== null && input.amountCents !== Number(payment.amount)) {
     await db.batch([
       db.prepare("UPDATE payments SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(input.paymentId),

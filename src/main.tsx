@@ -116,6 +116,7 @@ const currentOwnerId = getOrSetOwnerId();
 const standardListingCents = 1900;
 const featuredListingCents = 7900;
 const minIncrementCents = 100;
+const weeksStorageKey = "outbidproduct-weeks-v2";
 
 const emptyDraft: ProductDraft = {
   productName: "",
@@ -331,7 +332,7 @@ function App() {
           <div>
             <p>Leaderboard</p>
             <h2>{weekDisplayLabel(weeks, activeWeek)}</h2>
-            <span className="week-range">{formatDateRange(activeWeek.startsAt, activeWeek.endsAt)} · {activeWeek.status === "open" ? "Open until Wednesday UTC" : "Historical archive"}</span>
+            <span className="week-range">{formatDateRange(activeWeek.startsAt, activeWeek.endsAt)} · {weekStatusText(activeWeek)}</span>
           </div>
           <div className="week-controls">
             <button className="icon-button" onClick={() => moveWeek(-1)} aria-label="Previous week"><ArrowLeft size={18} /></button>
@@ -747,10 +748,10 @@ function getStaticPage(pathname: string): StaticPageContent | null {
 
 function createSeedWeeks(): ProductWeek[] {
   const current = currentWeekRange();
-  const previousStart = new Date(current.startsAt);
-  previousStart.setUTCDate(previousStart.getUTCDate() - 7);
-  const previousEnd = new Date(current.endsAt);
-  previousEnd.setUTCDate(previousEnd.getUTCDate() - 7);
+  const nextStart = new Date(current.startsAt);
+  nextStart.setUTCDate(nextStart.getUTCDate() + 7);
+  const nextEnd = new Date(current.endsAt);
+  nextEnd.setUTCDate(nextEnd.getUTCDate() + 7);
   return [
     {
       id: "current",
@@ -759,23 +760,16 @@ function createSeedWeeks(): ProductWeek[] {
       startsAt: current.startsAt.toISOString(),
       endsAt: current.endsAt.toISOString(),
       status: "open",
-      listings: [
-        seedListing("p1", "BoltKit", "https://boltkit.dev", "Composable auth, billing, and onboarding primitives for early-stage SaaS teams.", "Developer Tool", "Developer Tools", "featured", 100, current.startsAt, 1),
-        seedListing("p2", "PromptLayer Studio", "https://promptlayer.com", "A collaborative workspace for testing, versioning, and reviewing AI prompts before release.", "AI Tool", "AI", "featured", 100, current.startsAt, 2),
-        seedListing("p3", "Shipboard", "https://shipboard.app", "A launch calendar and changelog hub for small product teams shipping in public.", "SaaS", "Productivity", "standard", 100, current.startsAt, 3)
-      ]
+      listings: []
     },
     {
-      id: "previous",
-      slug: currentWeekSlug(previousStart),
-      title: `Week of ${formatShortDate(previousStart)}`,
-      startsAt: previousStart.toISOString(),
-      endsAt: previousEnd.toISOString(),
-      status: "archived",
-      listings: [
-        seedListing("p4", "Docsight", "https://docsight.dev", "Search analytics for developer documentation teams.", "Web App", "Developer Tools", "featured", 100, previousStart, 1),
-        seedListing("p5", "TinyCRM", "https://tinycrm.example", "A focused CRM for solo consultants and boutique agencies.", "SaaS", "Productivity", "standard", 100, previousStart, 2)
-      ]
+      id: "next",
+      slug: currentWeekSlug(nextStart),
+      title: `Week of ${formatShortDate(nextStart)}`,
+      startsAt: nextStart.toISOString(),
+      endsAt: nextEnd.toISOString(),
+      status: "closed",
+      listings: []
     }
   ];
 }
@@ -841,16 +835,17 @@ function draftToListing(draft: ProductDraft, productUrl: string, weekSlug: strin
 }
 
 function loadWeeks(): ProductWeek[] {
-  const stored = localStorage.getItem("outbidproduct-weeks-v1");
+  const stored = localStorage.getItem(weeksStorageKey);
   if (stored) {
     try {
       const weeks = normalizeStoredWeeks(JSON.parse(stored) as ProductWeek[]);
       persistWeeks(weeks);
       return weeks;
     } catch {
-      localStorage.removeItem("outbidproduct-weeks-v1");
+      localStorage.removeItem(weeksStorageKey);
     }
   }
+  localStorage.removeItem("outbidproduct-weeks-v1");
   persistWeeks(seedWeeks);
   return seedWeeks;
 }
@@ -859,19 +854,22 @@ function normalizeStoredWeeks(storedWeeks: ProductWeek[]) {
   const currentSlug = currentWeekSlug();
   const freshWeeks = createSeedWeeks();
   const current = freshWeeks[0];
+  const next = freshWeeks[1];
   const hasCurrentWednesdayWeek = storedWeeks.some((week) => week.slug === currentSlug && week.startsAt === current.startsAt && week.endsAt === current.endsAt);
   const weeks = hasCurrentWednesdayWeek ? storedWeeks : [current, ...storedWeeks.filter((week) => week.slug !== currentSlug)];
-  return weeks
+  const hasNextWeek = weeks.some((week) => week.slug === next.slug);
+  const normalized = hasNextWeek ? weeks : [...weeks, next];
+  return normalized
     .map((week) => ({
       ...week,
       status: week.slug === currentSlug ? "open" as WeekStatus : week.status === "open" ? "archived" as WeekStatus : week.status,
-      listings: rankListings(week.listings ?? [])
+      listings: new Date(week.startsAt).getTime() > Date.now() ? [] : rankListings(week.listings ?? [])
     }))
-    .sort((a, b) => new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime());
+    .sort(sortWeeksForDisplay);
 }
 
 function persistWeeks(weeks: ProductWeek[]) {
-  localStorage.setItem("outbidproduct-weeks-v1", JSON.stringify(weeks));
+  localStorage.setItem(weeksStorageKey, JSON.stringify(weeks));
 }
 
 async function fetchRemoteWeeks() {
@@ -904,7 +902,20 @@ function mergeRemoteWeeks(current: ProductWeek[], remote: ProductWeek[]) {
     const localDrafts = (local?.listings ?? []).filter((listing) => listing.id.startsWith("local-"));
     bySlug.set(week.slug, { ...week, listings: rankListings([...week.listings, ...localDrafts]) });
   }
-  return [...bySlug.values()].sort((a, b) => new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime());
+  return [...bySlug.values()].sort(sortWeeksForDisplay);
+}
+
+function sortWeeksForDisplay(a: ProductWeek, b: ProductWeek) {
+  const currentSlug = currentWeekSlug();
+  if (a.slug === currentSlug) return -1;
+  if (b.slug === currentSlug) return 1;
+  const now = Date.now();
+  const aStart = new Date(a.startsAt).getTime();
+  const bStart = new Date(b.startsAt).getTime();
+  const aFuture = aStart > now;
+  const bFuture = bStart > now;
+  if (aFuture !== bFuture) return aFuture ? -1 : 1;
+  return aFuture ? aStart - bStart : bStart - aStart;
 }
 
 function mapApiListing(row: ApiListingRow): ProductListing {
@@ -1120,6 +1131,12 @@ function placementLabel(value: PlacementType) {
 function weekDisplayLabel(weeks: ProductWeek[], week: ProductWeek) {
   const index = weeks.findIndex((item) => item.slug === week.slug);
   return `Week${String(index + 1).padStart(2, "0")}`;
+}
+
+function weekStatusText(week: ProductWeek) {
+  if (week.status === "open") return "Open until Wednesday UTC";
+  if (new Date(week.startsAt).getTime() > Date.now()) return "Opens Wednesday UTC";
+  return "Historical archive";
 }
 
 function firstLetter(value: string) {
