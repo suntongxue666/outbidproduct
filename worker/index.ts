@@ -147,7 +147,7 @@ app.get("/api/weeks/:slug", async (c) => {
        p.short_description, p.full_description, p.logo_url, p.screenshots_json, p.product_type, p.category,
        p.platforms_json, p.pricing_model, p.maker_name, p.maker_x_handle, p.contact_email, p.launch_date,
        l.placement_type, l.paid_amount, l.currency, l.rank, l.starts_at, l.expires_at, pay.paid_at,
-       l.created_at, COALESCE(clicks.clicks, 0) AS clicks
+       l.created_at, COALESCE(l.clicks_count, 0) AS clicks
      FROM listings l
      JOIN products p ON p.id = l.product_id
      JOIN weeks w ON w.id = l.week_id
@@ -157,12 +157,6 @@ app.get("/api/weeks/:slug", async (c) => {
        WHERE status = 'paid'
        GROUP BY listing_id
      ) pay ON pay.listing_id = l.id
-     LEFT JOIN (
-       SELECT listing_id, COUNT(*) AS clicks
-       FROM analytics_events
-       WHERE event_type = 'click'
-       GROUP BY listing_id
-     ) clicks ON clicks.listing_id = l.id
      WHERE l.week_id = ? AND l.status = 'active'
      ORDER BY l.rank ASC, l.placement_type DESC, l.paid_amount DESC, pay.paid_at DESC, l.created_at DESC`
   )
@@ -201,7 +195,7 @@ app.post("/api/listings", async (c) => {
   const category = body.category || (productType === "Mobile App" ? "Mobile Apps" : "Website");
   const platforms = splitCsv(body.platforms ?? "").length ? splitCsv(body.platforms ?? "") : productType === "Mobile App" ? inferAppPlatforms(productUrl) : ["Web"];
   const makerName = cleanText(body.makerName || "Submitted via URL", 120);
-  const contactEmail = isEmail(body.contactEmail) ? body.contactEmail!.trim().toLowerCase() : (c.env.SUPPORT_EMAIL ?? "support@outbidproduct.lol");
+  const contactEmail = isEmail(body.contactEmail) ? body.contactEmail!.trim().toLowerCase() : (c.env.SUPPORT_EMAIL ?? "tiktreeapp@gmail.com");
   const placementType = body.placementType ?? "standard";
   const slug = await uniqueProductSlug(c.env.DB, productName);
   const logoUrl = sanitizeHttpsUrl(body.logoUrl) ?? metadata.logoUrl ?? faviconUrl(productUrl);
@@ -356,9 +350,12 @@ app.post("/api/listings/:id/click", async (c) => {
     c.req.header("User-Agent") ?? "",
     new Date().toISOString().slice(0, 10)
   ].join("|"));
-  await c.env.DB.prepare(
-    "INSERT INTO analytics_events (id, listing_id, product_id, week_id, event_type, visitor_hash) VALUES (?, ?, ?, ?, 'click', ?)"
-  ).bind(crypto.randomUUID(), listing.id, listing.product_id, listing.week_id, visitorHash).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO analytics_events (id, listing_id, product_id, week_id, event_type, visitor_hash) VALUES (?, ?, ?, ?, 'click', ?)"
+    ).bind(crypto.randomUUID(), listing.id, listing.product_id, listing.week_id, visitorHash),
+    c.env.DB.prepare("UPDATE listings SET clicks_count = clicks_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(listing.id)
+  ]);
   return c.json({ received: true });
 });
 
@@ -414,8 +411,8 @@ app.post("/api/webhooks/creem", async (c) => {
         currency: parsed.currency,
         customerEmail: parsed.customerEmail,
         emailApiKey: c.env.EMAIL_API_KEY ?? null,
-        emailFrom: c.env.EMAIL_FROM ?? "OutbidProduct <support@outbidproduct.lol>",
-        supportEmail: c.env.SUPPORT_EMAIL ?? "support@outbidproduct.lol"
+        emailFrom: c.env.EMAIL_FROM ?? "OutbidProduct <tiktreeapp@gmail.com>",
+        supportEmail: c.env.SUPPORT_EMAIL ?? "tiktreeapp@gmail.com"
       });
     }
   } else if (eventType === "refund.created" || eventType === "dispute.created") {

@@ -99,8 +99,8 @@ CREEM_API_BASE = "https://api.creem.io"
 CREEM_PRODUCT_ID_LISTING = "..."
 CREEM_SUCCESS_URL = "https://outbidproduct.lol/payment/success"
 CREEM_CANCEL_URL = "https://outbidproduct.lol/payment/cancel"
-EMAIL_FROM = "OutbidProduct <support@outbidproduct.lol>"
-SUPPORT_EMAIL = "support@outbidproduct.lol"
+EMAIL_FROM = "OutbidProduct <tiktreeapp@gmail.com>"
+SUPPORT_EMAIL = "tiktreeapp@gmail.com"
 ```
 
 Creem webhook endpoint:

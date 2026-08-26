@@ -59,6 +59,7 @@ CREATE TABLE listings (
   paid_amount INTEGER NOT NULL CHECK (paid_amount > 0),
   currency TEXT NOT NULL DEFAULT 'USD',
   rank INTEGER,
+  clicks_count INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'expired', 'failed', 'refunded', 'disputed')),
   starts_at TEXT,
   expires_at TEXT,

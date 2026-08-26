@@ -133,7 +133,7 @@ const emptyDraft: ProductDraft = {
   pricingModel: "Unknown",
   makerName: "Submitted via URL",
   makerXHandle: "",
-  contactEmail: "support@outbidproduct.lol",
+  contactEmail: "tiktreeapp@gmail.com",
   launchDate: "",
   placementType: "standard"
 };
@@ -551,7 +551,7 @@ function SiteFooter() {
       </div>
       <div className="footer-col">
         <strong>Contact</strong>
-        <a href="mailto:support@outbidproduct.lol">support@outbidproduct.lol</a>
+        <a href="mailto:tiktreeapp@gmail.com">tiktreeapp@gmail.com</a>
       </div>
       <div className="footer-col">
         <strong>Legal</strong>
@@ -716,7 +716,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
         { title: "URL-First Submission", body: ["The product experience starts with one URL. For websites, OutbidProduct reads the page title, meta description, and favicon. For App Store and Google Play URLs, it can use the app name, icon, subtitle, and description when available."] },
         { title: "Weekly Model", body: ["Each Week begins on Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC. Listings are valid only for that Week, then the Week is archived for browsing."] },
         { title: "Clear Boundaries", body: ["The site sells listing and placement rights only. It does not sell clicks, downloads, traffic, sales, leads, or conversion outcomes."] },
-        { title: "Contact", body: ["Questions, abuse reports, listing support, and refund requests: support@outbidproduct.lol"] }
+        { title: "Contact", body: ["Questions, abuse reports, listing support, and refund requests: tiktreeapp@gmail.com"] }
       ]
     },
     "/terms": {
@@ -732,7 +732,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
         { title: "After You Pay", body: ["Your listing is public after the signed payment webhook is processed. Clicks go to the URL you submitted, without query parameters.", "A completed payment is what claims or raises the rank. Payments are generally not refundable once the purchased listing and placement right is delivered.", "Paying means you agree to these Terms of Service and the Privacy Policy, including the requirement that listed websites, products, apps, services, and businesses provide truthful and valid details."] },
         { title: "User Responsibilities", body: ["You are responsible for the URL and any product, app, business, service, image, or maker information you submit. Do not submit malware, scams, illegal content, impersonation, misleading claims, adult content, private pages, inaccessible URLs, or pages that do not represent a real website, app, product, service, or online business.", "Submitting a URL does not prove ownership of the underlying website, product, business, or app. We may request clarification or remove a listing when ownership, safety, legality, or authenticity is in question."] },
         { title: "Limitations", body: ["The service is provided as is. To the maximum extent permitted by law, OutbidProduct is not liable for indirect, incidental, consequential, or lost-profit damages."] },
-        { title: "Contact", body: ["For questions about these Terms, contact support@outbidproduct.lol."] }
+        { title: "Contact", body: ["For questions about these Terms, contact tiktreeapp@gmail.com."] }
       ]
     },
     "/privacy": {
@@ -744,7 +744,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
         { title: "How We Use Information", body: ["We use information to preview products, create listings, process payments, update weekly placement, prevent duplicate submissions, send confirmations, measure activity, and handle support."] },
         { title: "Sharing", body: ["We do not sell personal information. We share data only with service providers needed to operate the product, such as Cloudflare, Creem, email providers, OAuth providers, and legal or safety reviewers where required.", "Active and historical listings are public. Product details, placement, week, and website links may be visible to visitors."] },
         { title: "Security and Retention", body: ["We use reasonable technical measures such as secure cookies, hashed session tokens, server-side validation, provider signature verification, idempotent event handling, and database access controls.", "We retain listing, payment, event, and support records for audit, abuse handling, accounting, and legal compliance."] },
-        { title: "Your Choices", body: ["You can request help with listing management, access, correction, or deletion by contacting support@outbidproduct.lol. Some payment and audit records may need to be retained."] }
+        { title: "Your Choices", body: ["You can request help with listing management, access, correction, or deletion by contacting tiktreeapp@gmail.com. Some payment and audit records may need to be retained."] }
       ]
     },
     "/refund": {
@@ -755,7 +755,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
         { title: "Delivered Rights", body: ["A payment covers the specific listing amount and placement rights shown before checkout through the end of the current week. If the same URL is already listed, the checkout may charge only the difference needed to raise the URL to the new target amount.", disclaimer] },
         { title: "Eligible Refunds", body: ["You may request a refund if we cannot provide the purchased listing or placement right, if a duplicate payment is confirmed, or if a technical error prevents activation after a verified successful payment."] },
         { title: "Ineligible Refunds", body: ["Refunds are generally not provided because a listing receives fewer visits than expected, because you change your mind after placement is delivered, or because the current week is close to ending and the remaining time was shown before checkout."] },
-        { title: "How to Request", body: ["Contact support@outbidproduct.lol with your product name, payment email, checkout ID, and request ID. Approved refunds may remove or downgrade the related listing."] }
+        { title: "How to Request", body: ["Contact tiktreeapp@gmail.com with your product name, payment email, checkout ID, and request ID. Approved refunds may remove or downgrade the related listing."] }
       ]
     }
   };
@@ -811,7 +811,7 @@ function seedListing(id: string, name: string, url: string, shortDescription: st
     pricingModel: rank % 2 === 0 ? "Subscription" : "Freemium",
     makerName: "OutbidProduct demo",
     makerXHandle: "",
-    contactEmail: "support@outbidproduct.lol",
+    contactEmail: "tiktreeapp@gmail.com",
     placementType,
     paidAmountCents,
     currency: "USD",
