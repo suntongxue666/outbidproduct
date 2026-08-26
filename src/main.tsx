@@ -189,7 +189,31 @@ function App() {
       setNotice("Please enter a valid public product or app URL.");
       return;
     }
-    await addListingFromUrl(parsedUrl, "Product added to the weekly list from URL metadata.");
+    setNotice("Submitting your product to this week's directory...");
+    try {
+      const response = await fetch("/api/listings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: parsedUrl.toString(),
+          amountCents: claimAmountCents,
+          placementType: draft.placementType,
+          weekSlug: currentWeek.slug
+        })
+      });
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; checkoutUrl?: string };
+      if (!response.ok) {
+        setNotice(typeof payload.error === "string" ? payload.error : "Submission failed. Please try again.");
+        return;
+      }
+      if (payload.checkoutUrl) {
+        window.location.href = payload.checkoutUrl;
+        return;
+      }
+      setNotice("Submission received. Your listing will appear after payment confirms.");
+    } catch {
+      setNotice("Network error while submitting. Please try again.");
+    }
   }
 
   async function addLocalDemoListing() {
@@ -287,7 +311,7 @@ function App() {
         </div>
 
         <p className="hero-text compact">
-          <strong>New spots start at</strong> <strong>$1.</strong> <strong>Rank is what you spent in a week until Wednesday. Each payment counts for a week.</strong>
+          <strong>New spots start at $1.</strong> <strong>Rank resets every Wednesday UTC.</strong>
         </p>
 
         <section className="claim-box" aria-label="Submit product URL">
@@ -311,7 +335,7 @@ function App() {
       <section className="directory" id="directory">
         <div className="directory-head">
           <div>
-            <p>Directory</p>
+            <p>Leaderboard</p>
             <h2>{weekDisplayLabel(weeks, activeWeek)}</h2>
             <span className="week-range">{formatDateRange(activeWeek.startsAt, activeWeek.endsAt)} · {activeWeek.status === "open" ? "Open until Wednesday UTC" : "Historical archive"}</span>
           </div>
@@ -488,7 +512,7 @@ function SiteHeader() {
         <span>OutbidProduct</span>
       </a>
       <nav>
-        <a href="/#directory">Directory</a>
+        <a href="/#directory">Leaderboard</a>
         <a href="/rules">Rules</a>
         <a href="/about">About</a>
         <a href="/#mine">My</a>
@@ -513,7 +537,7 @@ function SiteFooter() {
       <div className="footer-col">
         <strong>Explore</strong>
         <a href="/">Home</a>
-        <a href="/#directory">Directory</a>
+        <a href="/#directory">Leaderboard</a>
         <a href="/rules">Rules</a>
         <a href="/about">About</a>
         <a href="/sitemap.xml">Sitemap</a>
@@ -964,8 +988,8 @@ async function previewProductUrl(url: URL): Promise<Partial<ProductDraft>> {
       const payload = (await response.json()) as { title?: string; description?: string; logoUrl?: string; productType?: ProductType; category?: string; platforms?: string[] };
       return {
         productName: payload.title || readableNameFromUrl(url),
-        shortDescription: payload.description || `${readableNameFromUrl(url)} is listed in this week's product directory.`,
-        fullDescription: payload.description || `${readableNameFromUrl(url)} is listed in this week's product directory.`,
+        shortDescription: payload.description || "",
+        fullDescription: payload.description || "",
         logoUrl: payload.logoUrl || faviconUrl(url),
         productType: payload.productType ?? inferProductType(url),
         category: payload.category ?? (inferProductType(url) === "Mobile App" ? "Mobile Apps" : "Website"),
@@ -978,8 +1002,8 @@ async function previewProductUrl(url: URL): Promise<Partial<ProductDraft>> {
   const name = readableNameFromUrl(url);
   return {
     productName: name,
-    shortDescription: `${name} is listed in this week's product directory.`,
-    fullDescription: `${name} is listed in this week's product directory.`,
+    shortDescription: "",
+    fullDescription: "",
     logoUrl: faviconUrl(url),
     productType: inferProductType(url),
     category: inferProductType(url) === "Mobile App" ? "Mobile Apps" : "Website",

@@ -187,7 +187,7 @@ app.post("/api/listings", async (c) => {
   const screenshots = splitCsv(body.screenshots ?? "");
   const metadata = await fetchProductMetadata(productUrl);
   const productName = cleanText(body.productName || metadata.title || readableNameFromUrl(productUrl), 120);
-  const shortDescription = cleanText(body.shortDescription || metadata.description || `${productName} is listed in this week's product directory.`, 180);
+  const shortDescription = cleanText(body.shortDescription || metadata.description || "", 180);
   const fullDescription = cleanText(body.fullDescription || metadata.description || shortDescription, 2000);
   const productType = body.productType || inferProductType(productUrl);
   const category = body.category || (productType === "Mobile App" ? "Mobile Apps" : "Website");
@@ -228,6 +228,23 @@ app.post("/api/listings", async (c) => {
           cleanOptionalHandle(body.makerXHandle),
           contactEmail,
           body.launchDate || null
+        )
+      );
+    } else {
+      statements.push(
+        c.env.DB.prepare(
+          `UPDATE products
+           SET name = ?, short_description = ?, full_description = ?, logo_url = ?, product_type = ?, category = ?, platforms_json = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`
+        ).bind(
+          productName,
+          shortDescription,
+          fullDescription,
+          logoUrl,
+          productType,
+          cleanText(category, 80),
+          JSON.stringify(platforms),
+          finalProductId
         )
       );
     }
@@ -276,11 +293,26 @@ app.post("/api/listings", async (c) => {
       expiresAt: week.ends_at
     });
   } catch (error) {
+    const message = error instanceof Error ? error.message : "Creem checkout failed";
+    if (message.includes("Creem is not configured")) {
+      await c.env.DB.batch([
+        c.env.DB.prepare("UPDATE payments SET status = 'paid', provider = 'free', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(paymentId),
+        c.env.DB.prepare("UPDATE listings SET status = 'active', starts_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(listingId)
+      ]);
+      await recalculateWeekRanks(c.env.DB, String(week.id));
+      return c.json({
+        listingId,
+        paymentId,
+        provider: "free",
+        checkoutUrl: null,
+        expiresAt: week.ends_at
+      });
+    }
     await c.env.DB.batch([
       c.env.DB.prepare("UPDATE payments SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(paymentId),
       c.env.DB.prepare("UPDATE listings SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(listingId)
     ]);
-    return c.json({ error: error instanceof Error ? error.message : "Creem checkout failed" }, 502);
+    return c.json({ error: message }, 502);
   }
 });
 
@@ -526,8 +558,14 @@ async function fetchProductMetadata(productUrl: URL) {
     const contentType = response.headers.get("content-type") ?? "";
     if (!contentType.toLowerCase().includes("text/html")) return {};
     const html = (await response.text()).slice(0, 120000);
-    const title = firstNonEmpty(titleContent(html), metaContent(html, "property", "og:title"), metaContent(html, "name", "twitter:title"));
-    const description = firstNonEmpty(metaContent(html, "name", "description"), metaContent(html, "property", "og:description"), metaContent(html, "name", "twitter:description"));
+    if (isBlockedMetadataPage(html)) return {};
+    const title = firstNonEmpty(metaContent(html, "property", "og:title"), metaContent(html, "name", "twitter:title"), titleContent(html));
+    const description = firstNonEmpty(
+      metaContent(html, "name", "description"),
+      metaContent(html, "property", "og:description"),
+      metaContent(html, "name", "twitter:description"),
+      metaContent(html, "itemprop", "description")
+    );
     const imageUrl = firstNonEmpty(metaContent(html, "property", "og:image"), metaContent(html, "name", "twitter:image"));
     const icon = inferProductType(productUrl) === "Mobile App"
       ? firstNonEmpty(linkHref(html, "apple-touch-icon"), imageUrl, linkHref(html, "icon"), linkHref(html, "shortcut icon"))
@@ -682,28 +720,20 @@ function firstNonEmpty(...values: Array<string | null | undefined>) {
   return values.find((value) => value && value.trim())?.trim() ?? null;
 }
 
-function metaContent(html: string, attr: "property" | "name", key: string) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regexes = [
-    new RegExp(`<meta[^>]+${attr}=["']${escaped}["'][^>]+content=["']([^"']*)["'][^>]*>`, "i"),
-    new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+${attr}=["']${escaped}["'][^>]*>`, "i")
-  ];
-  for (const regex of regexes) {
-    const match = html.match(regex);
-    if (match?.[1]) return decodeHtml(match[1]);
+function metaContent(html: string, attr: "property" | "name" | "itemprop", key: string) {
+  for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const attrs = tagAttributes(match[0]);
+    if (attrs[attr]?.toLowerCase() === key.toLowerCase() && attrs.content) return decodeHtml(attrs.content);
   }
   return null;
 }
 
 function linkHref(html: string, rel: string) {
-  const escaped = rel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regexes = [
-    new RegExp(`<link[^>]+rel=["'][^"']*${escaped}[^"']*["'][^>]+href=["']([^"']*)["'][^>]*>`, "i"),
-    new RegExp(`<link[^>]+href=["']([^"']*)["'][^>]+rel=["'][^"']*${escaped}[^"']*["'][^>]*>`, "i")
-  ];
-  for (const regex of regexes) {
-    const match = html.match(regex);
-    if (match?.[1]) return decodeHtml(match[1]);
+  const wanted = rel.toLowerCase();
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const attrs = tagAttributes(match[0]);
+    const rels = attrs.rel?.toLowerCase().split(/\s+/) ?? [];
+    if (rels.includes(wanted) && attrs.href) return decodeHtml(attrs.href);
   }
   return null;
 }
@@ -711,6 +741,20 @@ function linkHref(html: string, rel: string) {
 function titleContent(html: string) {
   const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   return match?.[1] ? decodeHtml(match[1]) : null;
+}
+
+function tagAttributes(tag: string) {
+  const attrs: Record<string, string> = {};
+  for (const match of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
+    attrs[match[1].toLowerCase()] = match[2] ?? match[3] ?? match[4] ?? "";
+  }
+  return attrs;
+}
+
+function isBlockedMetadataPage(html: string) {
+  const title = titleContent(html)?.toLowerCase() ?? "";
+  const body = html.slice(0, 8000).toLowerCase();
+  return title.includes("security checkpoint") || body.includes("we're verifying your browser");
 }
 
 function absolutizeUrl(value: string | null | undefined, base: URL) {

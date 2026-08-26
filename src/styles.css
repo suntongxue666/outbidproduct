@@ -341,7 +341,7 @@ html[data-theme="dark"] .mine-card {
   flex: 1 1 36rem;
   gap: 0.7rem;
   min-width: 18rem;
-  min-height: 4.25rem;
+  min-height: 2.85rem;
   border: 1px solid rgba(17, 17, 17, 0.12);
   border-radius: 999px;
   padding-left: 1.35rem;
@@ -350,12 +350,12 @@ html[data-theme="dark"] .mine-card {
 }
 
 .claim-input input {
-  min-height: 4rem;
+  min-height: 2.65rem;
   border: 0;
   border-radius: 999px;
   background: transparent;
   box-shadow: none;
-  font-size: 1.2rem;
+  font-size: 1rem;
 }
 
 .claim-input input:focus,
@@ -375,13 +375,13 @@ html[data-theme="dark"] .claim-input {
   gap: 0.55rem;
   flex: 0 0 auto;
   min-width: 12.4rem;
-  min-height: 4.25rem;
+  min-height: 2.85rem;
   border: 1px solid transparent;
   border-radius: 999px;
   padding: 0 1.7rem;
   color: #fff;
   background: #e8755b;
-  font-size: 1.22rem;
+  font-size: 1rem;
   font-weight: 820;
   cursor: pointer;
   transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
