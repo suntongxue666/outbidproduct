@@ -10,8 +10,7 @@ type Bindings = {
   CREEM_API_KEY?: string;
   CREEM_API_BASE?: string;
   CREEM_WEBHOOK_SECRET?: string;
-  CREEM_PRODUCT_ID_STANDARD?: string;
-  CREEM_PRODUCT_ID_FEATURED?: string;
+  CREEM_PRODUCT_ID_LISTING?: string;
   CREEM_SUCCESS_URL?: string;
   CREEM_CANCEL_URL?: string;
   EMAIL_API_KEY?: string;
@@ -481,9 +480,9 @@ async function recalculateWeekRanks(db: D1Database, weekId: string) {
 }
 
 async function createCreemCheckout(env: Bindings, input: { paymentId: string; listingId: string; weekId: string; weekSlug: string; placementType: PlacementType; amountCents: number; currency: string; productName: string; expiresAt: string; appUrl: string }) {
-  const productId = input.placementType === "featured" ? env.CREEM_PRODUCT_ID_FEATURED : env.CREEM_PRODUCT_ID_STANDARD;
+  const productId = env.CREEM_PRODUCT_ID_LISTING;
   if (!env.CREEM_API_KEY || !productId) {
-    throw new Error("Creem is not configured. Set CREEM_API_KEY and the matching CREEM_PRODUCT_ID_STANDARD or CREEM_PRODUCT_ID_FEATURED.");
+    throw new Error("Creem is not configured. Set CREEM_API_KEY and CREEM_PRODUCT_ID_LISTING.");
   }
   const adapter = new CreemAdapter(env.CREEM_API_KEY, productId, env.CREEM_API_BASE ?? "https://api.creem.io");
   const publicUrl = env.PUBLIC_SITE_URL ?? env.APP_URL ?? input.appUrl;

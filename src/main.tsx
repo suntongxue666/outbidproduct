@@ -671,8 +671,9 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       sections: [
         { title: "What Can Be Listed", body: ["You can submit a public website, landing page, web app, mobile app store page, AI tool, SaaS product, developer tool, ecommerce page, service page, or other internet product page with a reachable URL.", "The submission flow only needs a URL. OutbidProduct fetches the page title, description, and favicon; app store pages can use the app icon, app name, and subtitle or description when available."] },
         { title: "Weekly Cycle", body: ["Each listing belongs to one Week. A Week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC, shown publicly as Wednesday through Tuesday.", "When a Week ends, active listings expire and the Week remains available as a historical archive. New Weeks do not inherit prior ranking."] },
-        { title: "Ranking", body: ["Products rank by the amount paid within that Week. If two products have the same amount, the product that reached that amount first ranks higher.", "Clicking Claim selects a product and sets the next suggested amount to that product's amount plus $1."] },
-        { title: "Listing Rights", body: ["Every approved submission receives public directory placement for the current Week with its name, description, icon, and website or app link.", disclaimer] },
+        { title: "Ranking", body: ["Products rank by the amount paid within that Week. If two products have the same amount, the product that reached that amount first ranks higher.", "Clicking Claim selects a product and sets the next suggested amount to that product's current amount plus $1."] },
+        { title: "Payment Amount", body: ["New listings start at $1. The amount shown before checkout is sent to Creem as the checkout amount for the same weekly listing product.", "The Creem product base price may be $1, but the final checkout amount can be higher when the user chooses or claims a higher weekly placement amount."] },
+        { title: "Listing Rights", body: ["Every approved payment receives public leaderboard placement for the current Week with its name, description, icon, and website or app link.", disclaimer] },
         { title: "Moderation", body: ["We may refuse, pause, or remove inaccessible URLs, malware, scams, impersonation, adult content, illegal content, misleading claims, or pages that do not represent a real website, app, business, product, or service."] }
       ]
     },
@@ -693,7 +694,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       sections: [
         { title: "What can I submit?", body: ["Any company or individual can submit a public URL for a website, product, app, service, tool, or app store page."] },
         { title: "How are products sorted?", body: ["Products rank by weekly paid amount, then by the time the amount was recorded."] },
-        { title: "What does payment include?", body: ["Payment covers the weekly listing and placement shown on the site.", disclaimer] },
+        { title: "What does payment include?", body: ["Payment covers the weekly listing and placement amount shown on the site before checkout.", disclaimer] },
         { title: "Does my placement renew automatically?", body: ["No. Each payment counts for one Week, ending Wednesday at 00:00 UTC."] }
       ]
     },
@@ -715,8 +716,9 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       intro: "Last updated: August 26, 2026. By accessing or using OutbidProduct, you agree to these Terms.",
       sections: [
         { title: "Service", body: ["OutbidProduct provides weekly listing and placement rights for public websites, app pages, product pages, services, tools, and online businesses. The service is available to companies, organizations, teams, creators, and individuals.", "We may review, approve, reject, pause, or remove submissions that violate these Terms or applicable law."] },
-        { title: "Listings and Placement", body: ["A listing runs until the end of the current Week shown before checkout. Each Week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC.", "Rankings may consider amount paid within the Week and successful payment time. Every approved paid submission must receive the listing rights described at checkout."] },
-        { title: "Payments", body: ["The payment success page is informational only. Final listing activation depends on signed provider webhook verification and idempotent server processing.", disclaimer] },
+        { title: "Listings and Placement", body: ["A listing runs until the end of the current Week shown before checkout. Each Week starts Wednesday at 00:00 UTC and ends the next Wednesday at 00:00 UTC.", "Rankings are based on the amount paid within the Week and successful payment time. Every approved paid submission must receive the listing rights described at checkout."] },
+        { title: "Payment Amount", body: ["OutbidProduct may use a single Creem product for weekly listings. The Creem product's base price can be $1, while the actual checkout amount is the amount selected on OutbidProduct and sent to Creem for that checkout.", "New spots start at $1. Clicking Claim suggests the selected product's current amount plus $1. You must review the displayed amount and current Week end time before paying."] },
+        { title: "Payments", body: ["The payment success page is informational only. Final listing activation depends on signed provider webhook verification and idempotent server processing.", "If a payment amount reported by the provider does not match the amount created by OutbidProduct for that checkout, the listing may be marked failed for review.", disclaimer] },
         { title: "User Responsibilities", body: ["You are responsible for the URL and any product, app, business, service, image, or maker information you submit. Do not submit malware, scams, illegal content, impersonation, misleading claims, adult content, private pages, inaccessible URLs, or pages that do not represent a real website, app, product, service, or online business.", "Submitting a URL does not prove ownership of the underlying website, product, business, or app. We may request clarification or remove a listing when ownership, safety, legality, or authenticity is in question."] },
         { title: "Limitations", body: ["The service is provided as is. To the maximum extent permitted by law, OutbidProduct is not liable for indirect, incidental, consequential, or lost-profit damages."] },
         { title: "Contact", body: ["For questions about these Terms, contact support@outbidproduct.lol."] }
@@ -739,7 +741,7 @@ function getStaticPage(pathname: string): StaticPageContent | null {
       title: "Refund Policy",
       intro: "Last updated: August 26, 2026. OutbidProduct sells weekly product listing and placement rights.",
       sections: [
-        { title: "Delivered Rights", body: ["A payment covers the specific listing and placement rights shown before checkout through the end of the current week.", disclaimer] },
+        { title: "Delivered Rights", body: ["A payment covers the specific listing amount and placement rights shown before checkout through the end of the current week.", disclaimer] },
         { title: "Eligible Refunds", body: ["You may request a refund if we cannot provide the purchased listing or placement right, if a duplicate payment is confirmed, or if a technical error prevents activation after a verified successful payment."] },
         { title: "Ineligible Refunds", body: ["Refunds are generally not provided because a listing receives fewer visits than expected, because you change your mind after placement is delivered, or because the current week is close to ending and the remaining time was shown before checkout."] },
         { title: "How to Request", body: ["Contact support@outbidproduct.lol with your product name, payment email, checkout ID, and request ID. Approved refunds may remove or downgrade the related listing."] }
