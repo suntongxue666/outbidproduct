@@ -279,6 +279,29 @@ html[data-theme="dark"] .claim-title {
   white-space: nowrap;
 }
 
+.free-badge {
+  position: absolute;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  min-height: 1.05rem;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  padding: 0 0.38rem;
+  color: #fff;
+  background: #111;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  font-size: 0.62rem;
+  font-weight: 850;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.amount-free {
+  top: -0.9rem;
+  right: 1.35rem;
+}
+
 .amount-control strong {
   font: inherit;
   color: #e87157;
@@ -371,6 +394,7 @@ html[data-theme="dark"] .claim-input {
 }
 
 .outbid-action {
+  position: relative;
   justify-content: center;
   gap: 0.55rem;
   flex: 0 0 auto;
@@ -385,6 +409,11 @@ html[data-theme="dark"] .claim-input {
   font-weight: 820;
   cursor: pointer;
   transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.button-free {
+  top: -0.68rem;
+  right: 0.5rem;
 }
 
 .outbid-action.is-ready {

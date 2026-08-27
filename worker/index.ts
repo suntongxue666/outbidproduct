@@ -16,6 +16,7 @@ type Bindings = {
   EMAIL_API_KEY?: string;
   EMAIL_FROM?: string;
   SUPPORT_EMAIL?: string;
+  FREE_LISTINGS_ENABLED?: string;
   SESSION_SECRET?: string;
   TURNSTILE_SECRET_KEY?: string;
 };
@@ -302,6 +303,24 @@ app.post("/api/listings", async (c) => {
     throw error;
   }
 
+  if (c.env.FREE_LISTINGS_ENABLED === "true") {
+    await activateFreeListing(c.env.DB, {
+      paymentId,
+      listingId: finalListingId,
+      amountCents: chargeAmountCents,
+      weekId: String(week.id)
+    });
+    return c.json({
+      listingId: finalListingId,
+      paymentId,
+      provider: "free",
+      checkoutUrl: null,
+      chargeAmountCents: 0,
+      targetAmountCents: amountCents,
+      expiresAt: week.ends_at
+    });
+  }
+
   try {
     const checkout = await createCreemCheckout(c.env, {
       paymentId,
@@ -337,6 +356,24 @@ app.post("/api/listings", async (c) => {
     return c.json({ error: message }, 502);
   }
 });
+
+async function activateFreeListing(db: D1Database, input: { paymentId: string; listingId: string; amountCents: number; weekId: string }) {
+  await db.batch([
+    db.prepare(
+      `UPDATE payments
+       SET provider = 'free', status = 'paid', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'pending'`
+    ).bind(input.paymentId),
+    db.prepare(
+      `UPDATE listings
+       SET paid_amount = CASE WHEN status = 'active' THEN paid_amount + ? ELSE paid_amount END,
+         status = 'active', starts_at = COALESCE(starts_at, CURRENT_TIMESTAMP),
+         expires_at = COALESCE(expires_at, (SELECT ends_at FROM weeks WHERE id = week_id)), updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status IN ('pending', 'active')`
+    ).bind(input.amountCents, input.listingId)
+  ]);
+  await recalculateWeekRanks(db, input.weekId);
+}
 
 app.post("/api/listings/:id/click", async (c) => {
   const listingId = c.req.param("id");

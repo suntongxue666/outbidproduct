@@ -208,13 +208,21 @@ function App() {
           weekSlug: currentWeek.slug
         })
       });
-      const payload = (await response.json().catch(() => ({}))) as { error?: string; checkoutUrl?: string };
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; checkoutUrl?: string; provider?: string };
       if (!response.ok) {
         setNotice(typeof payload.error === "string" ? payload.error : "Submission failed. Please try again.");
         return;
       }
       if (payload.checkoutUrl) {
         window.location.href = payload.checkoutUrl;
+        return;
+      }
+      if (payload.provider === "free") {
+        const remote = await fetchRemoteWeeks();
+        if (remote.length) setWeeks((current) => mergeRemoteWeeks(current, remote));
+        setDraft(emptyDraft);
+        setActiveWeekSlug(currentWeek.slug);
+        setNotice("Submission received. Your product is now on the leaderboard.");
         return;
       }
       setNotice("Submission received. Your listing will appear after payment confirms.");
@@ -311,6 +319,7 @@ function App() {
         <div className="claim-title">
           Claim #{claimTargetRank} in {weekDisplayLabel(weeks, currentWeek)} for
           <span className="amount-control">
+            <span className="free-badge amount-free">Free</span>
             <button className="amount-step" onClick={() => setClaimAmountCents((current) => Math.max(minListingCents, current - minIncrementCents))} aria-label="Decrease price">-</button>
             <strong>{formatMoney(claimAmountCents)}</strong>
             <button className="amount-step" onClick={() => setClaimAmountCents((current) => Math.min(maxListingCents, current + minIncrementCents))} aria-label="Increase price">+</button>
@@ -327,6 +336,7 @@ function App() {
             <input value={draft.url} onChange={(event) => updateDraft("url", event.target.value)} placeholder="Your product or app URL" />
           </div>
           <button className={`outbid-action ${draft.url.trim() ? "is-ready" : ""}`} onClick={handleSubmitProduct} type="button">
+            <span className="free-badge button-free">Free</span>
             <CircleDollarSign size={20} />
             Outbid
           </button>
